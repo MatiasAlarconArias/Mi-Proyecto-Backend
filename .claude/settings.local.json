@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm install:*)",
+      "Bash(node -e ':*)",
+      "Bash(psql \"postgresql://postgres:Matias2003@localhost:5432/RRHH\" -c \"\\\\d employees\")"
+    ]
+  }
+}
