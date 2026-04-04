@@ -1,0 +1,210 @@
+// =============================================================================
+// services/companyService.js
+// Lógica de negocio para la gestión de tenants
+// =============================================================================
+
+import companyRepository from '../repositories/companyRepo.js'
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/**
+ * Normaliza y valida el formato de RUT chileno.
+ * Acepta: "12345678-9", "123456789", "12.345.678-9"
+ * Retorna el RUT en formato limpio "12345678-9" o lanza error.
+ */
+const normalizeRut = (rut) => {
+    // Limpiar puntos y espacios
+    const clean = rut.replace(/\./g, '').replace(/\s/g, '').toUpperCase();
+
+    // Validar formato básico con o sin guión
+    if (!/^\d{7,8}-?[\dK]$/.test(clean)) {
+        throw new Error(`RUT inválido: ${rut}`);
+    }
+
+    // Asegurar que tenga guión
+    if (!clean.includes('-')) {
+        return `${clean.slice(0, -1)}-${clean.slice(-1)}`;
+    }
+
+    return clean;
+};
+
+/**
+ * Mapea el plan al límite de empleados correspondiente.
+ */
+const MAX_EMPLEADOS_POR_PLAN = {
+    small:  40,
+    medium: 100,
+    large:  300,
+};
+
+// ---------------------------------------------------------------------------
+// Casos de uso
+// ---------------------------------------------------------------------------
+
+/**
+ * CU-SA-01 — Registrar nueva empresa (tenant).
+ * Valida RUT, verifica que no exista, crea el tenant con status 'trial'.
+ */
+const registerCompany = async ({ rut, razonSocial, nombreFantasia, emailAdmin, telefono, plan }) => {
+    // 1. Validar y normalizar RUT
+    const rutNormalizado = normalizeRut(rut);
+
+    // 2. Verificar que el RUT no esté registrado
+    const existe = await companyRepository.findByRut(rutNormalizado);
+    if (existe) {
+        throw new Error(`Ya existe una empresa registrada con el RUT ${rutNormalizado}`);
+    }
+
+    // 3. Resolver max_empleados según el plan
+    const maxEmpleados = MAX_EMPLEADOS_POR_PLAN[plan];
+    if (!maxEmpleados) {
+        throw new Error(`Plan inválido: ${plan}. Opciones válidas: small, medium, large`);
+    }
+
+    // 4. Calcular fin del período de trial (30 días)
+    const trialEndsAt = new Date();
+    trialEndsAt.setDate(trialEndsAt.getDate() + 30);
+
+    // 5. Crear el tenant
+    const company = await companyRepository.create({
+        rut: rutNormalizado,
+        razonSocial,
+        nombreFantasia,
+        emailAdmin,
+        telefono,
+        plan,
+        maxEmpleados,
+        trialEndsAt,
+    });
+
+    return company;
+};
+
+/**
+ * CU-SA-02 — Cambiar el plan de suscripción de una empresa.
+ * Actualiza plan, max_empleados y el ID de LemonSqueezy.
+ */
+const updatePlan = async (companyId, { plan, lemonsqueezyId }) => {
+    // 1. Verificar que la empresa exista
+    const company = await companyRepository.findById(companyId);
+    if (!company) {
+        throw new Error(`Empresa no encontrada: ${companyId}`);
+    }
+
+    // 2. Verificar que el plan sea válido
+    const maxEmpleados = MAX_EMPLEADOS_POR_PLAN[plan];
+    if (!maxEmpleados) {
+        throw new Error(`Plan inválido: ${plan}`);
+    }
+
+    // 3. Actualizar
+    const updated = await companyRepository.updatePlan(companyId, {
+        plan,
+        maxEmpleados,
+        lemonsqueezyId,
+    });
+
+    return updated;
+};
+
+/**
+ * CU-SA-04 — Suspender el acceso de un tenant.
+ * Los datos se conservan; solo se bloquea el acceso.
+ */
+const suspendCompany = async (companyId, reason) => {
+    if (!reason || reason.trim().length === 0) {
+        throw new Error('Debe indicar un motivo de suspensión.');
+    }
+
+    const company = await companyRepository.findById(companyId);
+    if (!company) {
+        throw new Error(`Empresa no encontrada: ${companyId}`);
+    }
+
+    if (company.status === 'suspended') {
+        throw new Error('La empresa ya está suspendida.');
+    }
+
+    return companyRepository.updateStatus(companyId, {
+        status: 'suspended',
+        suspensionReason: reason.trim(),
+    });
+};
+
+/**
+ * CU-SA-04 — Reactivar un tenant suspendido.
+ */
+const reactivateCompany = async (companyId) => {
+    const company = await companyRepository.findById(companyId);
+    if (!company) {
+        throw new Error(`Empresa no encontrada: ${companyId}`);
+    }
+
+    if (company.status !== 'suspended') {
+        throw new Error('Solo se pueden reactivar empresas suspendidas.');
+    }
+
+    return companyRepository.updateStatus(companyId, {
+        status: 'active',
+        suspensionReason: null,
+    });
+};
+
+/**
+ * CU-SA-03 — Obtener todas las empresas para el dashboard del superadmin.
+ */
+const getAllCompanies = async () => {
+    return companyRepository.findAll();
+};
+
+/**
+ * CU-SA-03 — Obtener empresas filtradas por status.
+ */
+const getCompaniesByStatus = async (status) => {
+    const validStatuses = ['trial', 'active', 'suspended', 'cancelled'];
+    if (!validStatuses.includes(status)) {
+        throw new Error(`Status inválido: ${status}`);
+    }
+    return companyRepository.findByStatus(status);
+};
+
+/**
+ * Obtener una empresa por ID. Usado internamente por otros servicios.
+ */
+const getCompanyById = async (companyId) => {
+    const company = await companyRepository.findById(companyId);
+    if (!company) {
+        throw new Error(`Empresa no encontrada: ${companyId}`);
+    }
+    return company;
+};
+
+/**
+ * Verifica si una empresa puede agregar más empleados según su plan.
+ * Usado por employeeService antes de crear un empleado.
+ */
+const checkCapacity = async (companyId) => {
+    const result = await companyRepository.hasCapacity(companyId);
+    if (!result) {
+        throw new Error(`Empresa no encontrada: ${companyId}`);
+    }
+    return result;
+};
+
+// ---------------------------------------------------------------------------
+// Exports
+// ---------------------------------------------------------------------------
+
+export default {
+    registerCompany,
+    updatePlan,
+    suspendCompany,
+    reactivateCompany,
+    getAllCompanies,
+    getCompaniesByStatus,
+    getCompanyById,
+    checkCapacity,
+};
