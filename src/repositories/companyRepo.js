@@ -141,6 +141,17 @@ const hasCapacity = async (id) => {
     return rows[0] ?? null;
 };
 
+/**
+ * Elimina una empresa por ID. Retorna la fila eliminada o null.
+ */
+const deleteById = async (id) => {
+    const { rows } = await pool.query(
+        `DELETE FROM companies WHERE id = $1 RETURNING *`,
+        [id]
+    );
+    return rows[0] ?? null;
+};
+
 // ---------------------------------------------------------------------------
 // Exports
 // ---------------------------------------------------------------------------
@@ -155,4 +166,5 @@ export default {
     updateStatus,
     findByStatus,
     hasCapacity,
+    deleteById,
 };

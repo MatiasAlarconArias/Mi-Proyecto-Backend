@@ -9,5 +9,6 @@ router.post('/',                    companyController.create)
 router.patch('/:id/plan',           companyController.updatePlan)
 router.patch('/:id/suspend',        companyController.suspend)
 router.patch('/:id/reactivate',     companyController.reactivate)
+router.delete('/:id',               companyController.remove)
 
 export default router

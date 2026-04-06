@@ -1,0 +1,89 @@
+// =============================================================================
+// repositories/userRepo.js
+// Acceso a datos de la tabla users — sin lógica de negocio
+// =============================================================================
+
+import { pool } from '../config/db.js'
+
+/**
+ * Busca un usuario por email.
+ */
+const findByEmail = async (email) => {
+    const { rows } = await pool.query(
+        `SELECT * FROM users WHERE email = $1`,
+        [email]
+    )
+    return rows[0] ?? null
+}
+
+/**
+ * Busca un usuario por ID.
+ */
+const findById = async (id) => {
+    const { rows } = await pool.query(
+        `SELECT id, company_id, email, role, is_active, last_login_at, created_at
+         FROM users WHERE id = $1`,
+        [id]
+    )
+    return rows[0] ?? null
+}
+
+/**
+ * Crea un usuario nuevo.
+ */
+const create = async ({ companyId, email, passwordHash, role }) => {
+    const { rows } = await pool.query(
+        `INSERT INTO users (company_id, email, password_hash, role)
+         VALUES ($1, $2, $3, $4)
+         RETURNING id, company_id, email, role, is_active, created_at`,
+        [companyId, email, passwordHash, role]
+    )
+    return rows[0]
+}
+
+/**
+ * Actualiza el last_login_at al autenticar.
+ */
+const updateLastLogin = async (id) => {
+    await pool.query(
+        `UPDATE users SET last_login_at = NOW() WHERE id = $1`,
+        [id]
+    )
+}
+
+/**
+ * Desactiva un usuario (soft delete).
+ */
+const deactivate = async (id) => {
+    const { rows } = await pool.query(
+        `UPDATE users SET is_active = FALSE WHERE id = $1
+         RETURNING id, email, is_active`,
+        [id]
+    )
+    return rows[0] ?? null
+}
+
+/**
+ * Lista usuarios de una empresa (para admin_rrhh).
+ */
+const findByCompany = async (companyId) => {
+    const { rows } = await pool.query(
+        `SELECT id, company_id, email, role, is_active, last_login_at, created_at
+         FROM users WHERE company_id = $1 ORDER BY created_at DESC`,
+        [companyId]
+    )
+    return rows
+}
+
+// ---------------------------------------------------------------------------
+// Exports
+// ---------------------------------------------------------------------------
+
+export default {
+    findByEmail,
+    findById,
+    create,
+    updateLastLogin,
+    deactivate,
+    findByCompany,
+}

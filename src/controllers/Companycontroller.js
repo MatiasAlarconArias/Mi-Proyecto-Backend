@@ -130,6 +130,15 @@ const reactivate = asyncHandler(async (req, res) => {
     res.json({ ok: true, data: updated });
 });
 
+/**
+ * DELETE /companies/:id
+ * Elimina una empresa permanentemente. Solo superadmin.
+ */
+const remove = asyncHandler(async (req, res) => {
+    const deleted = await companyService.deleteCompany(req.params.id);
+    res.json({ ok: true, data: deleted });
+});
+
 // ---------------------------------------------------------------------------
 // Exports
 // ---------------------------------------------------------------------------
@@ -141,4 +150,5 @@ export default {
     updatePlan,
     suspend,
     reactivate,
+    remove,
 };

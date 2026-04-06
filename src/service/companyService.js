@@ -183,6 +183,19 @@ const getCompanyById = async (companyId) => {
 };
 
 /**
+ * Eliminar una empresa por ID.
+ * Solo debe usarse por el superadmin. Operación destructiva e irreversible.
+ */
+const deleteCompany = async (companyId) => {
+    const company = await companyRepository.findById(companyId);
+    if (!company) {
+        throw new Error(`Empresa no encontrada: ${companyId}`);
+    }
+
+    return companyRepository.deleteById(companyId);
+};
+
+/**
  * Verifica si una empresa puede agregar más empleados según su plan.
  * Usado por employeeService antes de crear un empleado.
  */
@@ -207,4 +220,5 @@ export default {
     getCompaniesByStatus,
     getCompanyById,
     checkCapacity,
+    deleteCompany,
 };

@@ -1,0 +1,16 @@
+import { Router } from 'express'
+import leaveRequestController from '../controllers/leaveRequestController.js'
+import { requireAuth, requireRole } from '../middlewares/auth.js'
+
+const router = Router()
+
+router.use(requireAuth)
+
+router.get('/',                     leaveRequestController.getAll)
+router.get('/team-absences',        requireRole('manager', 'admin_rrhh', 'superadmin'), leaveRequestController.teamAbsences)
+router.post('/',                    leaveRequestController.create)
+router.patch('/:id/approve',        requireRole('manager', 'admin_rrhh', 'superadmin'), leaveRequestController.approve)
+router.patch('/:id/reject',         requireRole('manager', 'admin_rrhh', 'superadmin'), leaveRequestController.reject)
+router.patch('/:id/cancel',         leaveRequestController.cancel)
+
+export default router
