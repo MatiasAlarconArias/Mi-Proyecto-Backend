@@ -64,6 +64,17 @@ const deactivate = async (id) => {
 }
 
 /**
+ * Elimina un usuario de forma permanente.
+ */
+const remove = async (id) => {
+    const { rows } = await pool.query(
+        `DELETE FROM users WHERE id = $1 RETURNING id, email`,
+        [id]
+    )
+    return rows[0] ?? null
+}
+
+/**
  * Lista usuarios de una empresa (para admin_rrhh).
  */
 const findByCompany = async (companyId) => {
@@ -85,5 +96,6 @@ export default {
     create,
     updateLastLogin,
     deactivate,
+    remove,
     findByCompany,
 }

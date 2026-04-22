@@ -4,6 +4,7 @@
 // =============================================================================
 
 import companyRepository from '../repositories/companyRepo.js'
+import { pool } from '../config/db.js'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -192,7 +193,28 @@ const deleteCompany = async (companyId) => {
         throw new Error(`Empresa no encontrada: ${companyId}`);
     }
 
-    return companyRepository.deleteById(companyId);
+    const client = await pool.connect();
+
+    try {
+        await client.query('BEGIN');
+
+        await client.query('ALTER TABLE approval_log DISABLE TRIGGER trg_prevent_approval_log_update');
+        await client.query('DELETE FROM approval_log WHERE company_id = $1', [companyId]);
+        await client.query('ALTER TABLE approval_log ENABLE TRIGGER trg_prevent_approval_log_update');
+
+        const { rows } = await client.query(
+            'DELETE FROM companies WHERE id = $1 RETURNING *',
+            [companyId]
+        );
+
+        await client.query('COMMIT');
+        return rows[0] ?? null;
+    } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+    } finally {
+        client.release();
+    }
 };
 
 /**

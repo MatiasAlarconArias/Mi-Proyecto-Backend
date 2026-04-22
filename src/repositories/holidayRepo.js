@@ -54,6 +54,20 @@ const create = async ({ companyId, date, name }) => {
 }
 
 /**
+ * Actualiza un feriado de empresa (solo company holidays, no nacionales).
+ */
+const update = async (id, companyId, { date, name }) => {
+    const { rows } = await pool.query(
+        `UPDATE holidays
+         SET date = $3, name = $4
+         WHERE id = $1 AND company_id = $2 AND type = 'company'
+         RETURNING *`,
+        [id, companyId, date, name]
+    )
+    return rows[0] ?? null
+}
+
+/**
  * Elimina un feriado de empresa (solo company holidays, no nacionales).
  */
 const remove = async (id, companyId) => {
@@ -74,5 +88,6 @@ export default {
     findByCompany,
     findByDate,
     create,
+    update,
     remove,
 }

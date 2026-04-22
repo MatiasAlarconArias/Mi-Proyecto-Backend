@@ -4,6 +4,7 @@
 // =============================================================================
 
 import leaveRequestService from '../service/leaveRequestService.js'
+import employeeRepository  from '../repositories/employeeRepo.js'
 
 const asyncHandler = (fn) => (req, res, next) =>
     Promise.resolve(fn(req, res, next)).catch(next)
@@ -18,14 +19,15 @@ const asyncHandler = (fn) => (req, res, next) =>
  * Filtros: ?status= &type= &employeeId= &fromDate= &toDate=
  */
 const getAll = asyncHandler(async (req, res) => {
-    const { companyId, role } = req.user
+    const { companyId, role, id: userId } = req.user
     const { status, type, employeeId, fromDate, toDate } = req.query
 
     let requests
     if (role === 'employee') {
-        // El empleado solo ve sus propias solicitudes
-        const empId = req.employeeId // inyectado por middleware si es necesario
-        requests = await leaveRequestService.getMyRequests(companyId, req.body.employeeId ?? employeeId, {
+        // Buscar el registro de empleado del usuario autenticado
+        const emp = await employeeRepository.findByUserId(userId, companyId)
+        if (!emp) return res.status(404).json({ ok: false, error: 'Perfil de empleado no encontrado.' })
+        requests = await leaveRequestService.getMyRequests(companyId, emp.id, {
             status, type, fromDate, toDate,
         })
     } else {
@@ -66,12 +68,21 @@ const create = asyncHandler(async (req, res) => {
 })
 
 /**
+ * Resuelve el employeeId del usuario autenticado (para audit trail).
+ * Devuelve null si el usuario no tiene registro de empleado (ej: superadmin externo).
+ */
+async function resolverIdOf(userId, companyId) {
+    const emp = await employeeRepository.findByUserId(userId, companyId)
+    return emp?.id ?? null
+}
+
+/**
  * PATCH /leave-requests/:id/approve
  * CU-JEF-01 / CU-JEF-02 — Aprobar solicitud.
  */
 const approve = asyncHandler(async (req, res) => {
-    const { companyId, role } = req.user
-    const { resolverEmployeeId } = req.body
+    const { companyId, role, id: userId } = req.user
+    const resolverEmployeeId = await resolverIdOf(userId, companyId)
 
     const updated = await leaveRequestService.resolveRequest(
         companyId, req.params.id, resolverEmployeeId, role,
@@ -83,15 +94,17 @@ const approve = asyncHandler(async (req, res) => {
 /**
  * PATCH /leave-requests/:id/reject
  * CU-JEF-01 / CU-JEF-02 — Rechazar solicitud.
- * Body: { resolverEmployeeId, rejectionReason }
+ * Body: { rejectionReason }
  */
 const reject = asyncHandler(async (req, res) => {
-    const { companyId, role } = req.user
-    const { resolverEmployeeId, rejectionReason } = req.body
+    const { companyId, role, id: userId } = req.user
+    const { rejectionReason } = req.body
 
     if (!rejectionReason) {
         return res.status(400).json({ ok: false, error: 'rejectionReason es requerido.' })
     }
+
+    const resolverEmployeeId = await resolverIdOf(userId, companyId)
 
     const updated = await leaveRequestService.resolveRequest(
         companyId, req.params.id, resolverEmployeeId, role,

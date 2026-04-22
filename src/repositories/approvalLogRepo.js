@@ -45,14 +45,14 @@ const log = async ({
  * Retorna entradas del log con filtros opcionales (CU-RRHH-06).
  */
 const findAll = async (companyId, { entityType, entityId, actorId, fromDate, toDate, limit = 100, offset = 0 } = {}) => {
-    const conditions = [`company_id = $1`]
+    const conditions = [`al.company_id = $1`]
     const params     = [companyId]
 
-    if (entityType) { params.push(entityType); conditions.push(`entity_type = $${params.length}`) }
-    if (entityId)   { params.push(entityId);   conditions.push(`entity_id = $${params.length}`) }
-    if (actorId)    { params.push(actorId);    conditions.push(`actor_id = $${params.length}`) }
-    if (fromDate)   { params.push(fromDate);   conditions.push(`created_at >= $${params.length}`) }
-    if (toDate)     { params.push(toDate);     conditions.push(`created_at <= $${params.length}`) }
+    if (entityType) { params.push(entityType); conditions.push(`al.entity_type = $${params.length}`) }
+    if (entityId)   { params.push(entityId);   conditions.push(`al.entity_id = $${params.length}`) }
+    if (actorId)    { params.push(actorId);    conditions.push(`al.actor_id = $${params.length}`) }
+    if (fromDate)   { params.push(fromDate);   conditions.push(`al.created_at >= $${params.length}`) }
+    if (toDate)     { params.push(toDate);     conditions.push(`al.created_at <= $${params.length}`) }
 
     params.push(limit, offset)
 

@@ -63,6 +63,17 @@ const findById = async (id, companyId) => {
 }
 
 /**
+ * Busca un empleado por user_id (para el endpoint /me).
+ */
+const findByUserId = async (userId, companyId) => {
+    const { rows } = await pool.query(
+        `SELECT * FROM employees WHERE user_id = $1 AND company_id = $2`,
+        [userId, companyId]
+    )
+    return rows[0] ?? null
+}
+
+/**
  * Busca un empleado por RUT dentro de una empresa.
  */
 const findByRut = async (rut, companyId) => {
@@ -78,16 +89,19 @@ const findByRut = async (rut, companyId) => {
  */
 const create = async ({
     companyId, userId, rut, nombre, apellido, email, telefono,
-    cargo, departamento, fechaContrato, managerId,
+    fechaNacimiento, cargo, departamento, fechaContrato, managerId,
+    vacationBalance, banco, tipoCuenta, numeroCuenta, afp, isapre,
 }) => {
     const { rows } = await pool.query(
         `INSERT INTO employees (
             company_id, user_id, rut, nombre, apellido, email, telefono,
-            cargo, departamento, fecha_contrato, manager_id
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+            fecha_nacimiento, cargo, departamento, fecha_contrato, manager_id,
+            vacation_balance, banco, tipo_cuenta, numero_cuenta, afp, isapre
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
         RETURNING *`,
         [companyId, userId, rut, nombre, apellido, email, telefono,
-         cargo, departamento, fechaContrato, managerId]
+         fechaNacimiento, cargo, departamento, fechaContrato, managerId,
+         vacationBalance ?? 0, banco, tipoCuenta, numeroCuenta, afp, isapre]
     )
     return rows[0]
 }
@@ -97,7 +111,7 @@ const create = async ({
  */
 const update = async (id, companyId, fields) => {
     const allowed = ['nombre', 'apellido', 'email', 'telefono', 'cargo',
-                     'departamento', 'fecha_contrato', 'manager_id', 'status']
+                     'departamento', 'fecha_contrato', 'manager_id', 'status', 'vacation_balance']
     const setClauses = []
     const params = [id, companyId]
 
@@ -118,6 +132,68 @@ const update = async (id, companyId, fields) => {
         params
     )
     return rows[0] ?? null
+}
+
+/**
+ * Guarda una solicitud de cambio de datos sensibles como pendiente.
+ * Requiere columna: ALTER TABLE employees ADD COLUMN IF NOT EXISTS pending_changes JSONB;
+ */
+const storePendingChanges = async (id, companyId, changes) => {
+    const { rows } = await pool.query(
+        `UPDATE employees
+         SET pending_changes = $3
+         WHERE id = $1 AND company_id = $2
+         RETURNING *`,
+        [id, companyId, JSON.stringify(changes)]
+    )
+    return rows[0] ?? null
+}
+
+/**
+ * Aplica los cambios pendientes a los campos reales y limpia pending_changes.
+ */
+const applyPendingChanges = async (id, companyId) => {
+    const { rows } = await pool.query(
+        `UPDATE employees
+         SET banco            = COALESCE((pending_changes->>'banco'),         banco),
+             tipo_cuenta      = COALESCE((pending_changes->>'tipoCuenta'),    tipo_cuenta),
+             numero_cuenta    = COALESCE((pending_changes->>'numeroCuenta'),  numero_cuenta),
+             afp              = COALESCE((pending_changes->>'afp'),           afp),
+             isapre           = COALESCE((pending_changes->>'isapre'),        isapre),
+             pending_changes  = NULL
+         WHERE id = $1 AND company_id = $2 AND pending_changes IS NOT NULL
+         RETURNING *`,
+        [id, companyId]
+    )
+    return rows[0] ?? null
+}
+
+/**
+ * Rechaza los cambios pendientes (limpia pending_changes sin aplicar).
+ */
+const clearPendingChanges = async (id, companyId) => {
+    const { rows } = await pool.query(
+        `UPDATE employees
+         SET pending_changes = NULL
+         WHERE id = $1 AND company_id = $2
+         RETURNING *`,
+        [id, companyId]
+    )
+    return rows[0] ?? null
+}
+
+/**
+ * Lista empleados con solicitudes de datos pendientes.
+ */
+const findAllWithPending = async (companyId) => {
+    const { rows } = await pool.query(
+        `SELECT id, rut, nombre, apellido, cargo, departamento, pending_changes, status
+         FROM employees
+         WHERE company_id = $1 AND pending_changes IS NOT NULL
+         ORDER BY apellido, nombre`,
+        [companyId]
+    )
+    return rows
 }
 
 /**
@@ -201,6 +277,17 @@ const isSubordinate = async (potentialSubordinateId, managerId) => {
     return rows.length > 0
 }
 
+/**
+ * Elimina un empleado de forma permanente.
+ */
+const remove = async (id, companyId) => {
+    const { rows } = await pool.query(
+        `DELETE FROM employees WHERE id = $1 AND company_id = $2 RETURNING *`,
+        [id, companyId]
+    )
+    return rows[0] ?? null
+}
+
 // ---------------------------------------------------------------------------
 // Exports
 // ---------------------------------------------------------------------------
@@ -210,12 +297,18 @@ export default {
     findAll,
     findById,
     findByRut,
+    findByUserId,
     create,
     update,
     updateSensitiveData,
+    storePendingChanges,
+    applyPendingChanges,
+    clearPendingChanges,
+    findAllWithPending,
     updateStatus,
     updateManager,
     findSubordinates,
     findDirectReports,
     isSubordinate,
+    remove,
 }

@@ -6,8 +6,9 @@ const router = Router()
 
 router.use(requireAuth)
 
-router.get('/',     holidayController.getAll)
-router.post('/',    requireRole('admin_rrhh', 'superadmin'), holidayController.create)
+router.get('/',       holidayController.getAll)
+router.post('/',      requireRole('admin_rrhh', 'superadmin'), holidayController.create)
+router.put('/:id',    requireRole('admin_rrhh', 'superadmin'), holidayController.update)
 router.delete('/:id', requireRole('admin_rrhh', 'superadmin'), holidayController.remove)
 
 export default router

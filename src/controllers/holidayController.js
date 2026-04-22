@@ -35,6 +35,22 @@ const create = asyncHandler(async (req, res) => {
 })
 
 /**
+ * PUT /holidays/:id
+ * CU-RRHH-03 — Editar feriado propio de la empresa.
+ * Body: { date, name }
+ */
+const update = asyncHandler(async (req, res) => {
+    const { date, name } = req.body
+
+    if (!date || !name) {
+        return res.status(400).json({ ok: false, error: 'date y name son requeridos.' })
+    }
+
+    const holiday = await holidayService.updateHoliday(req.user.companyId, req.params.id, { date, name })
+    res.json({ ok: true, data: holiday })
+})
+
+/**
  * DELETE /holidays/:id
  * CU-RRHH-03 — Eliminar feriado propio de la empresa.
  */
@@ -43,4 +59,4 @@ const remove = asyncHandler(async (req, res) => {
     res.json({ ok: true, data: deleted })
 })
 
-export default { getAll, create, remove }
+export default { getAll, create, update, remove }

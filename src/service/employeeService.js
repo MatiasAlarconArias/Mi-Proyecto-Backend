@@ -34,8 +34,9 @@ const normalizeRut = (rut) => {
  */
 const createEmployee = async (companyId, {
     rut, nombre, apellido, email, telefono,
-    cargo, departamento, fechaContrato, managerId,
-    createUser = true, password,
+    fechaNacimiento, cargo, departamento, fechaContrato, managerId,
+    vacationBalance, banco, tipoCuenta, numeroCuenta, afp, isapre,
+    createUser = true, password, role = 'employee',
 }) => {
     // 1. Validar RUT
     const rutNormalizado = normalizeRut(rut)
@@ -67,7 +68,7 @@ const createEmployee = async (companyId, {
             companyId,
             email,
             password,
-            role: 'employee',
+            role: ['employee', 'manager', 'admin_rrhh'].includes(role) ? role : 'employee',
         })
         userId = user.id
     }
@@ -81,12 +82,28 @@ const createEmployee = async (companyId, {
         apellido,
         email,
         telefono,
+        fechaNacimiento,
         cargo,
         departamento,
         fechaContrato,
         managerId,
+        vacationBalance,
+        banco,
+        tipoCuenta,
+        numeroCuenta,
+        afp,
+        isapre,
     })
 
+    return employee
+}
+
+/**
+ * CU-EMP-05 — Obtener perfil propio del empleado autenticado.
+ */
+const getMyProfile = async (userId, companyId) => {
+    const employee = await employeeRepository.findByUserId(userId, companyId)
+    if (!employee) throw new Error('Perfil de empleado no encontrado para este usuario.')
     return employee
 }
 
@@ -172,15 +189,77 @@ const getDirectReports = async (companyId, managerId) => {
 }
 
 /**
- * CU-EMP-05 — Actualizar datos personales no sensibles.
+ * CU-EMP-05 / CU-RRHH-01 — Actualizar datos del empleado.
+ * Mapea camelCase del frontend a snake_case de la BD y guarda todos los campos.
  */
 const updateEmployee = async (companyId, employeeId, fields) => {
     const employee = await employeeRepository.findById(employeeId, companyId)
     if (!employee) throw new Error(`Empleado no encontrado: ${employeeId}`)
 
-    // Excluir campos sensibles de este flujo
-    const { banco, tipoCuenta, numeroCuenta, afp, isapre, ...safeFields } = fields
-    return employeeRepository.update(employeeId, companyId, safeFields)
+    // Mapear camelCase → snake_case para los campos generales
+    const mapped = {}
+    if (fields.nombre            !== undefined) mapped.nombre            = fields.nombre
+    if (fields.apellido          !== undefined) mapped.apellido          = fields.apellido
+    if (fields.email             !== undefined) mapped.email             = fields.email
+    if (fields.telefono          !== undefined) mapped.telefono          = fields.telefono
+    if (fields.cargo             !== undefined) mapped.cargo             = fields.cargo
+    if (fields.departamento      !== undefined) mapped.departamento      = fields.departamento
+    if (fields.fechaContrato     !== undefined) mapped.fecha_contrato    = fields.fechaContrato
+    if (fields.fecha_contrato    !== undefined) mapped.fecha_contrato    = fields.fecha_contrato
+    if (fields.managerId         !== undefined) mapped.manager_id        = fields.managerId || null
+    if (fields.manager_id        !== undefined) mapped.manager_id        = fields.manager_id
+    if (fields.vacationBalance   !== undefined) mapped.vacation_balance  = fields.vacationBalance
+    if (fields.vacation_balance  !== undefined) mapped.vacation_balance  = fields.vacation_balance
+    if (fields.status            !== undefined) mapped.status            = fields.status
+
+    let updated = null
+    if (Object.keys(mapped).length > 0) {
+        updated = await employeeRepository.update(employeeId, companyId, mapped)
+    }
+
+    // Campos sensibles (banco, AFP, etc.) — el admin RRHH los actualiza directamente
+    const { banco, tipoCuenta, tipo_cuenta, numeroCuenta, numero_cuenta, afp, isapre } = fields
+    const sensitivePatch = {
+        banco,
+        tipoCuenta:   tipoCuenta   ?? tipo_cuenta,
+        numeroCuenta: numeroCuenta ?? numero_cuenta,
+        afp,
+        isapre,
+    }
+    const hasSensitive = Object.values(sensitivePatch).some(v => v !== undefined)
+    if (hasSensitive) {
+        updated = await employeeRepository.updateSensitiveData(employeeId, companyId, sensitivePatch)
+    }
+
+    return updated ?? employee
+}
+
+/**
+ * Eliminar empleado de forma permanente.
+ * También elimina el usuario de acceso si existe.
+ */
+const deleteEmployee = async (companyId, employeeId, { hardDeleteUser = false } = {}) => {
+    const employee = await employeeRepository.findById(employeeId, companyId)
+    if (!employee) throw new Error(`Empleado no encontrado: ${employeeId}`)
+
+    const linkedUser = employee.user_id
+        ? await userRepository.findById(employee.user_id)
+        : await userRepository.findByEmail(employee.email)
+
+    const shouldDeleteLinkedUser =
+        linkedUser &&
+        linkedUser.company_id === companyId &&
+        linkedUser.email === employee.email
+
+    if (shouldDeleteLinkedUser) {
+        if (hardDeleteUser) {
+            await userRepository.remove(linkedUser.id)
+        } else {
+            await userRepository.deactivate(linkedUser.id)
+        }
+    }
+
+    return employeeRepository.remove(employeeId, companyId)
 }
 
 /**
@@ -192,18 +271,62 @@ const applySensitiveDataChange = async (companyId, employeeId, sensitiveData) =>
     return employeeRepository.updateSensitiveData(employeeId, companyId, sensitiveData)
 }
 
+/**
+ * CU-EMP-05 — El empleado solicita un cambio de datos sensibles (banco, AFP, etc).
+ * Los cambios quedan en pending_changes hasta que RRHH los apruebe.
+ */
+const requestDataChange = async (userId, companyId, changes) => {
+    const employee = await employeeRepository.findByUserId(userId, companyId)
+    if (!employee) throw new Error('Perfil de empleado no encontrado.')
+    if (employee.status !== 'active') throw new Error('Solo empleados activos pueden solicitar cambios.')
+    return employeeRepository.storePendingChanges(employee.id, companyId, changes)
+}
+
+/**
+ * CU-RRHH-04 — RRHH aprueba los cambios de datos pendientes de un empleado.
+ */
+const approveDataChange = async (companyId, employeeId) => {
+    const employee = await employeeRepository.findById(employeeId, companyId)
+    if (!employee) throw new Error(`Empleado no encontrado: ${employeeId}`)
+    if (!employee.pending_changes) throw new Error('Este empleado no tiene cambios pendientes.')
+    return employeeRepository.applyPendingChanges(employeeId, companyId)
+}
+
+/**
+ * CU-RRHH-04 — RRHH rechaza los cambios de datos pendientes de un empleado.
+ */
+const rejectDataChange = async (companyId, employeeId) => {
+    const employee = await employeeRepository.findById(employeeId, companyId)
+    if (!employee) throw new Error(`Empleado no encontrado: ${employeeId}`)
+    if (!employee.pending_changes) throw new Error('Este empleado no tiene cambios pendientes.')
+    return employeeRepository.clearPendingChanges(employeeId, companyId)
+}
+
+/**
+ * Lista empleados con solicitudes de cambio de datos pendientes.
+ */
+const getEmployeesWithPendingChanges = async (companyId) => {
+    return employeeRepository.findAllWithPending(companyId)
+}
+
 // ---------------------------------------------------------------------------
 // Exports
 // ---------------------------------------------------------------------------
 
 export default {
     createEmployee,
+    getMyProfile,
     getEmployees,
     getEmployeeById,
     deactivateEmployee,
+    deleteEmployee,
     reassignManager,
     getSubordinates,
     getDirectReports,
     updateEmployee,
     applySensitiveDataChange,
+    requestDataChange,
+    approveDataChange,
+    rejectDataChange,
+    getEmployeesWithPendingChanges,
 }

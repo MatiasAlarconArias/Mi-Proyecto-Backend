@@ -65,13 +65,19 @@ const removeTask = async (companyId, taskId) => {
  * Inicia el proceso de onboarding de un empleado según su cargo.
  * Si no hay checklist para el cargo, lo indica pero no falla.
  */
-const startOnboarding = async (companyId, employeeId) => {
+const startOnboarding = async (companyId, employeeId, checklistId = null) => {
     const employee = await employeeRepository.findById(employeeId, companyId)
     if (!employee) throw new Error(`Empleado no encontrado: ${employeeId}`)
 
-    const checklist = await onboardingRepository.findChecklistByCargo(companyId, employee.cargo)
-    if (!checklist) {
-        return { message: `No hay checklist configurado para el cargo: ${employee.cargo}` }
+    let checklist
+    if (checklistId) {
+        checklist = await onboardingRepository.findChecklistById(checklistId, companyId)
+        if (!checklist) throw new Error(`Checklist no encontrado: ${checklistId}`)
+    } else {
+        checklist = await onboardingRepository.findChecklistByCargo(companyId, employee.cargo)
+        if (!checklist) {
+            return { message: `No hay checklist configurado para el cargo: ${employee.cargo}` }
+        }
     }
 
     const onboarding = await onboardingRepository.createEmployeeOnboarding({

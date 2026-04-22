@@ -26,6 +26,24 @@ const addHoliday = async (companyId, { date, name }) => {
 }
 
 /**
+ * CU-RRHH-03 — Editar feriado propio de la empresa.
+ * Solo permite editar feriados de empresa, no los nacionales.
+ */
+const updateHoliday = async (companyId, holidayId, { date, name }) => {
+    // Verificar que no exista otro feriado en la misma fecha
+    const existing = await holidayRepository.findByDate(date, companyId)
+    if (existing && existing.id !== holidayId) {
+        throw new Error(`Ya existe un feriado registrado para la fecha ${date}.`)
+    }
+
+    const updated = await holidayRepository.update(holidayId, companyId, { date, name })
+    if (!updated) {
+        throw new Error('Feriado no encontrado o no se puede editar (es feriado nacional).')
+    }
+    return updated
+}
+
+/**
  * CU-RRHH-03 — Eliminar feriado propio de la empresa.
  * Solo permite eliminar feriados de empresa, no los nacionales.
  */
@@ -44,5 +62,6 @@ const removeHoliday = async (companyId, holidayId) => {
 export default {
     getHolidays,
     addHoliday,
+    updateHoliday,
     removeHoliday,
 }

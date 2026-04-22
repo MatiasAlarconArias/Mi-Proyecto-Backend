@@ -66,13 +66,13 @@ const removeTask = asyncHandler(async (req, res) => {
 // Onboarding de empleados (CU-EMP-06)
 // ---------------------------------------------------------------------------
 
-/** POST /onboarding/start — Body: { employeeId } */
+/** POST /onboarding/start — Body: { employeeId, checklistId? } */
 const startOnboarding = asyncHandler(async (req, res) => {
-    const { employeeId } = req.body
+    const { employeeId, checklistId } = req.body
     if (!employeeId) {
         return res.status(400).json({ ok: false, error: 'employeeId es requerido.' })
     }
-    const result = await onboardingService.startOnboarding(req.user.companyId, employeeId)
+    const result = await onboardingService.startOnboarding(req.user.companyId, employeeId, checklistId ?? null)
     res.status(201).json({ ok: true, data: result })
 })
 
