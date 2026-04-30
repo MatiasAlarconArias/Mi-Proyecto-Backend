@@ -235,34 +235,6 @@ const updateEmployee = async (companyId, employeeId, fields) => {
 }
 
 /**
- * Eliminar empleado de forma permanente.
- * También elimina el usuario de acceso si existe.
- */
-const deleteEmployee = async (companyId, employeeId, { hardDeleteUser = false } = {}) => {
-    const employee = await employeeRepository.findById(employeeId, companyId)
-    if (!employee) throw new Error(`Empleado no encontrado: ${employeeId}`)
-
-    const linkedUser = employee.user_id
-        ? await userRepository.findById(employee.user_id)
-        : await userRepository.findByEmail(employee.email)
-
-    const shouldDeleteLinkedUser =
-        linkedUser &&
-        linkedUser.company_id === companyId &&
-        linkedUser.email === employee.email
-
-    if (shouldDeleteLinkedUser) {
-        if (hardDeleteUser) {
-            await userRepository.remove(linkedUser.id)
-        } else {
-            await userRepository.deactivate(linkedUser.id)
-        }
-    }
-
-    return employeeRepository.remove(employeeId, companyId)
-}
-
-/**
  * Aplicar cambios de datos sensibles tras aprobación de RRHH (CU-RRHH-04).
  */
 const applySensitiveDataChange = async (companyId, employeeId, sensitiveData) => {
@@ -319,7 +291,6 @@ export default {
     getEmployees,
     getEmployeeById,
     deactivateEmployee,
-    deleteEmployee,
     reassignManager,
     getSubordinates,
     getDirectReports,

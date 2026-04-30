@@ -18,7 +18,6 @@ router.get('/',                           requireRole('admin_rrhh', 'manager', '
 router.get('/:id',                        requireRole('admin_rrhh', 'manager', 'superadmin'), employeeController.getById)
 router.post('/',                          requireRole('admin_rrhh', 'superadmin'),             employeeController.create)
 router.patch('/:id',                      requireRole('admin_rrhh', 'superadmin'),             employeeController.update)
-router.delete('/:id',                     requireRole('admin_rrhh', 'superadmin'),             employeeController.remove)
 router.patch('/:id/deactivate',           requireRole('admin_rrhh', 'superadmin'),             employeeController.deactivate)
 router.patch('/:id/manager',              requireRole('admin_rrhh', 'superadmin'),             employeeController.reassignManager)
 router.patch('/:id/approve-data-change',  requireRole('admin_rrhh', 'superadmin'),             employeeController.approveDataChange)

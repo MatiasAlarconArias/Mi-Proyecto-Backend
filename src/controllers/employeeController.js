@@ -190,19 +190,6 @@ const getDirectReports = asyncHandler(async (req, res) => {
     res.json({ ok: true, data: reports })
 })
 
-/**
- * DELETE /employees/:id
- * Elimina un empleado de forma permanente.
- */
-const remove = asyncHandler(async (req, res) => {
-    const hardDeleteUser = req.user.role === 'superadmin'
-    const deleted = await employeeService.deleteEmployee(
-        resolveCompanyId(req),
-        req.params.id,
-        { hardDeleteUser }
-    )
-    res.json({ ok: true, data: deleted })
-})
 
 // ---------------------------------------------------------------------------
 // Exports
@@ -220,7 +207,6 @@ export default {
     create,
     update,
     deactivate,
-    remove,
     reassignManager,
     getSubordinates,
     getDirectReports,
