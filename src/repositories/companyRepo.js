@@ -59,7 +59,7 @@ const findByRut = async (rut) => {
 /**
  * Crea un nuevo tenant (CU-SA-01).
  */
-const create = async ({ rut, razonSocial, nombreFantasia, emailAdmin, telefono, plan, maxEmpleados, trialEndsAt }) => {
+const create = async ({ rut, razonSocial, nombreFantasia, emailAdmin, telefono, plan, maxEmpleados, status = 'trial', trialEndsAt }) => {
     const { rows } = await pool.query(
         `INSERT INTO companies (
             rut, razon_social, nombre_fantasia,
@@ -70,10 +70,10 @@ const create = async ({ rut, razonSocial, nombreFantasia, emailAdmin, telefono, 
             $1, $2, $3,
             $4, $5,
             $6, $7,
-            'trial', $8
+            $8, $9
         )
         RETURNING *`,
-        [rut, razonSocial, nombreFantasia, emailAdmin, telefono, plan, maxEmpleados, trialEndsAt]
+        [rut, razonSocial, nombreFantasia, emailAdmin, telefono, plan, maxEmpleados, status, trialEndsAt]
     );
     return rows[0];
 };

@@ -41,6 +41,8 @@ const MAX_EMPLEADOS_POR_PLAN = {
     large:  300,
 };
 
+const TRIAL_DAYS = 30;
+
 // ---------------------------------------------------------------------------
 // Casos de uso
 // ---------------------------------------------------------------------------
@@ -65,9 +67,9 @@ const registerCompany = async ({ rut, razonSocial, nombreFantasia, emailAdmin, t
         throw new Error(`Plan inválido: ${plan}. Opciones válidas: small, medium, large`);
     }
 
-    // 4. Calcular fin del período de trial (30 días)
+    // 4. Calcular fin del período de trial
     const trialEndsAt = new Date();
-    trialEndsAt.setDate(trialEndsAt.getDate() + 30);
+    trialEndsAt.setDate(trialEndsAt.getDate() + TRIAL_DAYS);
 
     // 5. Crear el tenant
     const company = await companyRepository.create({
@@ -78,6 +80,7 @@ const registerCompany = async ({ rut, razonSocial, nombreFantasia, emailAdmin, t
         telefono,
         plan,
         maxEmpleados,
+        status: 'trial',
         trialEndsAt,
     });
 
