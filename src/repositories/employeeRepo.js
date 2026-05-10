@@ -101,7 +101,7 @@ const create = async ({
         RETURNING *`,
         [companyId, userId, rut, nombre, apellido, email, telefono,
          fechaNacimiento, cargo, departamento, fechaContrato, managerId,
-         vacationBalance ?? 0, banco, tipoCuenta, numeroCuenta, afp, isapre]
+         vacationBalance ?? 15, banco, tipoCuenta, numeroCuenta, afp, isapre]
     )
     return rows[0]
 }

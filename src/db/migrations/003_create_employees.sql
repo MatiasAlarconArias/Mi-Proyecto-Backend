@@ -30,7 +30,7 @@ CREATE TABLE employees (
     manager_id          UUID            REFERENCES employees (id) ON DELETE SET NULL,
 
     -- Saldo de vacaciones (días hábiles acumulados según Código del Trabajo)
-    vacation_balance    NUMERIC(6, 2)   NOT NULL DEFAULT 0,
+    vacation_balance    NUMERIC(6, 2)   NOT NULL DEFAULT 15,
 
     -- Datos bancarios (sensibles — requieren aprobación de RRHH para cambios)
     banco               VARCHAR(100),
