@@ -86,6 +86,42 @@ const create = asyncHandler(async (req, res) => {
 });
 
 /**
+ * PATCH /companies/:id
+ * Actualiza los datos administrativos de una empresa.
+ *
+ * Body esperado:
+ * {
+ *   rut, razonSocial, nombreFantasia?,
+ *   emailAdmin, telefono?
+ * }
+ */
+const update = asyncHandler(async (req, res) => {
+    const { rut, razonSocial, nombreFantasia, emailAdmin, telefono } = req.body;
+
+    const missing = [];
+    if (!rut)         missing.push('rut');
+    if (!razonSocial) missing.push('razonSocial');
+    if (!emailAdmin)  missing.push('emailAdmin');
+
+    if (missing.length > 0) {
+        return res.status(400).json({
+            ok: false,
+            error: `Campos requeridos faltantes: ${missing.join(', ')}`,
+        });
+    }
+
+    const updated = await companyService.updateCompany(req.params.id, {
+        rut,
+        razonSocial,
+        nombreFantasia,
+        emailAdmin,
+        telefono,
+    });
+
+    res.json({ ok: true, data: updated });
+});
+
+/**
  * PATCH /companies/:id/plan
  * Cambia el plan de suscripción de una empresa (CU-SA-02).
  *
@@ -147,6 +183,7 @@ export default {
     getAll,
     getById,
     create,
+    update,
     updatePlan,
     suspend,
     reactivate,

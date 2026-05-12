@@ -79,6 +79,24 @@ const create = async ({ rut, razonSocial, nombreFantasia, emailAdmin, telefono, 
 };
 
 /**
+ * Actualiza datos administrativos de una empresa.
+ */
+const updateDetails = async (id, { rut, razonSocial, nombreFantasia, emailAdmin, telefono }) => {
+    const { rows } = await pool.query(
+        `UPDATE companies
+         SET rut              = $2,
+             razon_social     = $3,
+             nombre_fantasia  = $4,
+             email_admin      = $5,
+             telefono         = $6
+         WHERE id = $1
+         RETURNING *`,
+        [id, rut, razonSocial, nombreFantasia, emailAdmin, telefono]
+    );
+    return rows[0] ?? null;
+};
+
+/**
  * Actualiza el plan de una empresa (CU-SA-02).
  */
 const updatePlan = async (id, { plan, maxEmpleados, lemonsqueezyId }) => {
@@ -162,6 +180,7 @@ export default {
     findById,
     findByRut,
     create,
+    updateDetails,
     updatePlan,
     updateStatus,
     findByStatus,

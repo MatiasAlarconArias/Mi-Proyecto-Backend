@@ -88,6 +88,38 @@ const registerCompany = async ({ rut, razonSocial, nombreFantasia, emailAdmin, t
 };
 
 /**
+ * Actualiza datos administrativos de una empresa.
+ */
+const updateCompany = async (companyId, { rut, razonSocial, nombreFantasia, emailAdmin, telefono }) => {
+    const company = await companyRepository.findById(companyId);
+    if (!company) {
+        throw new Error(`Empresa no encontrada: ${companyId}`);
+    }
+
+    const rutNormalizado = normalizeRut(rut);
+    const existingRut = await companyRepository.findByRut(rutNormalizado);
+    if (existingRut && existingRut.id !== companyId) {
+        throw new Error(`Ya existe una empresa registrada con el RUT ${rutNormalizado}`);
+    }
+
+    if (!razonSocial || razonSocial.trim().length === 0) {
+        throw new Error('El campo razonSocial es requerido.');
+    }
+
+    if (!emailAdmin || emailAdmin.trim().length === 0) {
+        throw new Error('El campo emailAdmin es requerido.');
+    }
+
+    return companyRepository.updateDetails(companyId, {
+        rut: rutNormalizado,
+        razonSocial: razonSocial.trim(),
+        nombreFantasia: nombreFantasia?.trim() || null,
+        emailAdmin: emailAdmin.trim(),
+        telefono: telefono?.trim() || null,
+    });
+};
+
+/**
  * CU-SA-02 — Cambiar el plan de suscripción de una empresa.
  * Actualiza plan, max_empleados y el ID de LemonSqueezy.
  */
@@ -238,6 +270,7 @@ const checkCapacity = async (companyId) => {
 
 export default {
     registerCompany,
+    updateCompany,
     updatePlan,
     suspendCompany,
     reactivateCompany,
