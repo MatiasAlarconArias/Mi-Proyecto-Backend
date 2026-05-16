@@ -16,6 +16,22 @@ const findByEmail = async (email) => {
     return rows[0] ?? null
 }
 
+const findByEmails = async (emails, companyId) => {
+    if (!emails.length) return []
+
+    const params = [emails]
+    const companyCondition = companyId ? 'AND company_id = $2' : ''
+    if (companyId) params.push(companyId)
+
+    const { rows } = await pool.query(
+        `SELECT id, company_id, LOWER(email) AS email, role, is_active
+         FROM users
+         WHERE LOWER(email) = ANY($1::text[]) ${companyCondition}`,
+        params
+    )
+    return rows
+}
+
 /**
  * Busca un usuario por ID.
  */
@@ -92,6 +108,7 @@ const findByCompany = async (companyId) => {
 
 export default {
     findByEmail,
+    findByEmails,
     findById,
     create,
     updateLastLogin,

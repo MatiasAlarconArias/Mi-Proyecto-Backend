@@ -4,6 +4,7 @@ import cors    from 'cors'
 import companyRoutes      from './routes/companyRoutes.js'
 import authRoutes         from './routes/authRoutes.js'
 import employeeRoutes     from './routes/employeeRoutes.js'
+import superadminCompanyRoutes from './routes/superadminCompanyRoutes.js'
 import holidayRoutes      from './routes/holidayRoutes.js'
 import leaveRequestRoutes from './routes/leaveRequestRoutes.js'
 import approvalLogRoutes  from './routes/approvalLogRoutes.js'
@@ -20,6 +21,7 @@ app.use(express.json())
 // ---------------------------------------------------------------------------
 app.use('/api/auth',          authRoutes)
 app.use('/api/companies',     companyRoutes)
+app.use('/api/superadmin/companies', superadminCompanyRoutes)
 app.use('/api/employees',     employeeRoutes)
 app.use('/api/holidays',      holidayRoutes)
 app.use('/api/leave-requests', leaveRequestRoutes)

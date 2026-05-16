@@ -84,6 +84,30 @@ const findByRut = async (rut, companyId) => {
     return rows[0] ?? null
 }
 
+const findByRuts = async (ruts, companyId) => {
+    if (!ruts.length) return []
+
+    const { rows } = await pool.query(
+        `SELECT id, rut, email
+         FROM employees
+         WHERE company_id = $1 AND rut = ANY($2::text[])`,
+        [companyId, ruts]
+    )
+    return rows
+}
+
+const findByEmails = async (emails, companyId) => {
+    if (!emails.length) return []
+
+    const { rows } = await pool.query(
+        `SELECT id, rut, LOWER(email) AS email
+         FROM employees
+         WHERE company_id = $1 AND LOWER(email) = ANY($2::text[])`,
+        [companyId, emails]
+    )
+    return rows
+}
+
 /**
  * Crea un empleado nuevo (CU-RRHH-01).
  */
@@ -288,6 +312,109 @@ const remove = async (id, companyId) => {
     return rows[0] ?? null
 }
 
+const bulkCreateWithUsers = async (companyId, employees) => {
+    const client = await pool.connect()
+
+    try {
+        await client.query('BEGIN')
+
+        const userPayload = employees.map(employee => ({
+            email: employee.email,
+            passwordHash: employee.passwordHash,
+            role: 'employee',
+        }))
+
+        const { rows: userRows } = await client.query(
+            `WITH input AS (
+                SELECT *
+                FROM jsonb_to_recordset($1::jsonb)
+                AS x(email text, "passwordHash" text, role text)
+             )
+             INSERT INTO users (company_id, email, password_hash, role)
+             SELECT $2, LOWER(email), "passwordHash", role::user_role
+             FROM input
+             RETURNING id, LOWER(email) AS email`,
+            [JSON.stringify(userPayload), companyId]
+        )
+
+        const userIdByEmail = new Map(userRows.map(user => [user.email, user.id]))
+        const employeePayload = employees.map(employee => ({
+            rut: employee.rut,
+            userId: userIdByEmail.get(employee.email),
+            nombre: employee.nombre,
+            apellido: employee.apellido,
+            email: employee.email,
+            cargo: employee.cargo,
+            departamento: employee.departamento,
+            fechaContrato: employee.fechaIngreso,
+            status: employee.status,
+        }))
+
+        const { rows: employeeRows } = await client.query(
+            `WITH input AS (
+                SELECT *
+                FROM jsonb_to_recordset($1::jsonb)
+                AS x(
+                    rut text,
+                    "userId" uuid,
+                    nombre text,
+                    apellido text,
+                    email text,
+                    cargo text,
+                    departamento text,
+                    "fechaContrato" date,
+                    status text
+                )
+             )
+             INSERT INTO employees (
+                company_id, user_id, rut, nombre, apellido, email,
+                cargo, departamento, fecha_contrato, status
+             )
+             SELECT
+                $2, "userId", rut, nombre, apellido, LOWER(email),
+                cargo, NULLIF(departamento, ''), "fechaContrato", status::employee_status
+             FROM input
+             RETURNING id, rut`,
+            [JSON.stringify(employeePayload), companyId]
+        )
+
+        const employeeIdByRut = new Map(employeeRows.map(employee => [employee.rut, employee.id]))
+        const managerPayload = employees
+            .filter(employee => employee.managerRut)
+            .map(employee => ({
+                rut: employee.rut,
+                managerId: employee.managerId ?? employeeIdByRut.get(employee.managerRut),
+            }))
+
+        if (managerPayload.length) {
+            await client.query(
+                `WITH input AS (
+                    SELECT *
+                    FROM jsonb_to_recordset($1::jsonb)
+                    AS x(rut text, "managerId" uuid)
+                 )
+                 UPDATE employees e
+                 SET manager_id = input."managerId"
+                 FROM input
+                 WHERE e.company_id = $2 AND e.rut = input.rut`,
+                [JSON.stringify(managerPayload), companyId]
+            )
+        }
+
+        await client.query('COMMIT')
+
+        return {
+            createdEmployees: employeeRows.length,
+            createdUsers: userRows.length,
+        }
+    } catch (error) {
+        await client.query('ROLLBACK')
+        throw error
+    } finally {
+        client.release()
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Exports
 // ---------------------------------------------------------------------------
@@ -297,6 +424,8 @@ export default {
     findAll,
     findById,
     findByRut,
+    findByRuts,
+    findByEmails,
     findByUserId,
     create,
     update,
@@ -311,4 +440,5 @@ export default {
     findDirectReports,
     isSubordinate,
     remove,
+    bulkCreateWithUsers,
 }
