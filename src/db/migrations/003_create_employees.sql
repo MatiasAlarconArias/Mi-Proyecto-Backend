@@ -36,6 +36,7 @@ CREATE TABLE employees (
     banco               VARCHAR(100),
     tipo_cuenta         VARCHAR(50),
     numero_cuenta       VARCHAR(50),
+    pending_changes     JSONB,
 
     -- Previsión y salud
     afp                 VARCHAR(100),
