@@ -6,6 +6,8 @@
 import employeeRepository from '../repositories/employeeRepo.js'
 import companyRepository  from '../repositories/companyRepo.js'
 import authService        from './authService.js'
+import emailService       from './emailService.js'
+import passwordTokenService from './passwordTokenService.js'
 import userRepository     from '../repositories/userRepo.js'
 import crypto             from 'crypto'
 
@@ -72,6 +74,7 @@ const STATUS_MAP = {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+const DATE_CL_RE = /^\d{2}-\d{2}-\d{4}$/
 
 const addImportError = (errors, row, field, message) => {
     errors.push({ row, field, message })
@@ -206,6 +209,22 @@ const validateDate = (value) => {
     return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
 }
 
+const normalizeImportDate = (value) => {
+    if (DATE_RE.test(value)) {
+        if (!validateDate(value)) return null
+        return value
+    }
+
+    if (DATE_CL_RE.test(value)) {
+        const [day, month, year] = value.split('-')
+        const normalized = `${year}-${month}-${day}`
+        if (!validateDate(normalized)) return null
+        return normalized
+    }
+
+    return null
+}
+
 const toImportValidationResponse = (errors) => ({
     success: false,
     message: 'El archivo contiene errores de validación',
@@ -252,14 +271,22 @@ const createEmployee = async (companyId, {
 
     // 5. Crear usuario de acceso si se indica
     let userId = null
-    if (createUser && email && password) {
+    let activationUser = null
+    if (createUser && email) {
+        const rawPassword = password || crypto.randomBytes(24).toString('hex')
         const { user } = await authService.register({
             companyId,
             email,
-            password,
+            password: rawPassword,
             role: ['employee', 'manager', 'admin_rrhh'].includes(role) ? role : 'employee',
+            mustChangePassword: !password,
+            passwordSetAt: password ? new Date() : null,
         })
         userId = user.id
+
+        if (!password) {
+            activationUser = user
+        }
     }
 
     // 6. Crear el empleado
@@ -283,6 +310,19 @@ const createEmployee = async (companyId, {
         afp,
         isapre,
     })
+
+    if (activationUser) {
+        const token = await passwordTokenService.createActivationLinkToken({
+            userId: activationUser.id,
+            companyId,
+        })
+
+        await emailService.sendActivationLinkEmail({
+            to: activationUser.email,
+            name: `${nombre} ${apellido}`.trim(),
+            token,
+        })
+    }
 
     return employee
 }
@@ -508,7 +548,8 @@ const importEmployeesFromCsv = async (companyId, fileBuffer) => {
             addImportError(errors, record.row, 'estado', 'Estado no permitido')
         }
 
-        if (record.fecha_ingreso && !validateDate(record.fecha_ingreso)) {
+        const fechaIngreso = record.fecha_ingreso ? normalizeImportDate(record.fecha_ingreso) : null
+        if (record.fecha_ingreso && !fechaIngreso) {
             addImportError(errors, record.row, 'fecha_ingreso', 'Fecha de ingreso invalida')
         }
 
@@ -541,7 +582,7 @@ const importEmployeesFromCsv = async (companyId, fileBuffer) => {
                 email,
                 cargo: record.cargo.trim(),
                 departamento: record.departamento?.trim() ?? '',
-                fechaIngreso: record.fecha_ingreso,
+                fechaIngreso,
                 userRole: 'employee',
                 managerRut,
                 status,
@@ -603,23 +644,50 @@ const importEmployeesFromCsv = async (companyId, fileBuffer) => {
 
     if (errors.length) return toImportValidationResponse(errors)
 
-    const rowsToCreate = normalizedRows.map(row => ({
+    const rowsToCreate = await Promise.all(normalizedRows.map(async row => ({
         ...row,
-        passwordHash: authService.hashPassword(crypto.randomBytes(24).toString('hex')),
-    }))
+        passwordHash: await authService.hashPassword(crypto.randomBytes(24).toString('hex')),
+    })))
 
     const result = await employeeRepository.bulkCreateWithUsers(companyId, rowsToCreate)
+    const rowByEmail = new Map(normalizedRows.map(row => [row.email, row]))
+    const activationEmailErrors = []
+
+    for (const user of result.users) {
+        const sourceRow = rowByEmail.get(user.email)
+
+        try {
+            const token = await passwordTokenService.createActivationLinkToken({
+                userId: user.id,
+                companyId: user.company_id,
+            })
+
+            await emailService.sendActivationLinkEmail({
+                to: user.email,
+                name: sourceRow ? `${sourceRow.nombre} ${sourceRow.apellido}`.trim() : '',
+                token,
+            })
+        } catch (error) {
+            activationEmailErrors.push({
+                email: user.email,
+                message: error.message,
+            })
+        }
+    }
 
     console.log(`[IMPORT] company=${companyId} employees=${result.createdEmployees} users=${result.createdUsers}`)
 
     return {
         success: true,
-        message: 'Empleados importados correctamente',
+        message: activationEmailErrors.length === 0
+            ? 'Empleados importados correctamente'
+            : 'Empleados importados, pero algunos correos de activacion no se pudieron enviar',
         summary: {
             totalRows: normalizedRows.length,
             createdEmployees: result.createdEmployees,
             createdUsers: result.createdUsers,
             skippedRows: 0,
+            activationEmailErrors,
         },
     }
 }

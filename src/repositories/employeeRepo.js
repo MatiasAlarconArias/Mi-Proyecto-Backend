@@ -322,18 +322,24 @@ const bulkCreateWithUsers = async (companyId, employees) => {
             email: employee.email,
             passwordHash: employee.passwordHash,
             role: 'employee',
+            mustChangePassword: true,
         }))
 
         const { rows: userRows } = await client.query(
             `WITH input AS (
                 SELECT *
                 FROM jsonb_to_recordset($1::jsonb)
-                AS x(email text, "passwordHash" text, role text)
+                AS x(email text, "passwordHash" text, role text, "mustChangePassword" boolean)
              )
-             INSERT INTO users (company_id, email, password_hash, role)
-             SELECT $2, LOWER(email), "passwordHash", role::user_role
+             INSERT INTO users (
+                company_id, email, password_hash, role,
+                must_change_password, password_set_at
+             )
+             SELECT
+                $2, LOWER(email), "passwordHash", role::user_role,
+                "mustChangePassword", NULL
              FROM input
-             RETURNING id, LOWER(email) AS email`,
+             RETURNING id, LOWER(email) AS email, company_id`,
             [JSON.stringify(userPayload), companyId]
         )
 
@@ -406,6 +412,7 @@ const bulkCreateWithUsers = async (companyId, employees) => {
         return {
             createdEmployees: employeeRows.length,
             createdUsers: userRows.length,
+            users: userRows,
         }
     } catch (error) {
         await client.query('ROLLBACK')

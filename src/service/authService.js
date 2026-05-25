@@ -1,42 +1,23 @@
 // =============================================================================
 // services/authService.js
-// Lógica de negocio para autenticación JWT
+// Logica de negocio para autenticacion JWT y flujos de contrasena
 // =============================================================================
 
 import jwt from 'jsonwebtoken'
-import crypto from 'crypto'
+import { pool } from '../config/db.js'
+import companyRepository from '../repositories/companyRepo.js'
 import userRepository from '../repositories/userRepo.js'
+import emailService from './emailService.js'
+import passwordTokenService from './passwordTokenService.js'
+import {
+    hashPassword,
+    validatePasswordStrength,
+    verifyPassword,
+} from '../utils/passwordUtils.js'
 
 const JWT_SECRET  = process.env.JWT_SECRET
 const JWT_EXPIRES = process.env.JWT_EXPIRES ?? '8h'
 
-// ---------------------------------------------------------------------------
-// Helpers — hash de contraseña sin bcrypt (usa crypto nativo de Node)
-// Para producción se puede cambiar a bcrypt sin tocar la interfaz
-// ---------------------------------------------------------------------------
-
-/**
- * Genera un hash SHA-256 con sal de la contraseña.
- * Formato: salt:hash
- */
-const hashPassword = (password) => {
-    const salt = crypto.randomBytes(16).toString('hex')
-    const hash = crypto.createHmac('sha256', salt).update(password).digest('hex')
-    return `${salt}:${hash}`
-}
-
-/**
- * Verifica una contraseña contra un hash almacenado.
- */
-const verifyPassword = (password, stored) => {
-    const [salt, hash] = stored.split(':')
-    const attempt = crypto.createHmac('sha256', salt).update(password).digest('hex')
-    return attempt === hash
-}
-
-/**
- * Genera un JWT firmado con el payload del usuario.
- */
 const signToken = (user) => {
     return jwt.sign(
         {
@@ -50,45 +31,84 @@ const signToken = (user) => {
     )
 }
 
-// ---------------------------------------------------------------------------
-// Casos de uso
-// ---------------------------------------------------------------------------
+const assertCompanyAllowsLogin = async (companyId) => {
+    if (!companyId) return
 
-/**
- * Registra un usuario nuevo. Usado por el superadmin al crear empresas
- * y por admin_rrhh al crear empleados con acceso al portal.
- */
-const register = async ({ companyId = null, email, password, role = 'employee' }) => {
-    const existe = await userRepository.findByEmail(email)
-    if (existe) {
-        throw new Error(`Ya existe un usuario con el email ${email}`)
+    const company = await companyRepository.findById(companyId)
+    if (!company) {
+        throw new Error('Empresa no encontrada.')
     }
 
-    const passwordHash = hashPassword(password)
-    const user = await userRepository.create({ companyId, email, passwordHash, role })
-
-    const token = signToken(user)
-    return { user, token }
+    if (['suspended', 'cancelled'].includes(company.status)) {
+        throw new Error('Empresa suspendida o cancelada.')
+    }
 }
 
-/**
- * Autentica un usuario con email y contraseña.
- * Retorna el token JWT.
- */
-const login = async ({ email, password }) => {
-    const user = await userRepository.findByEmail(email)
+const getGenericPasswordResetMessage = () => ({
+    message: 'Si el correo existe, enviaremos un codigo de verificacion.',
+})
 
+const getUserForPasswordFlow = async (userId) => {
+    const user = await userRepository.findById(userId)
     if (!user) {
-        throw new Error('Credenciales inválidas.')
+        throw new Error('Usuario no encontrado.')
     }
 
     if (!user.is_active) {
         throw new Error('Usuario desactivado. Contacte a RRHH.')
     }
 
-    const valid = verifyPassword(password, user.password_hash)
+    await assertCompanyAllowsLogin(user.company_id)
+    return user
+}
+
+const register = async ({
+    companyId = null,
+    email,
+    password,
+    role = 'employee',
+    mustChangePassword = false,
+    passwordSetAt = new Date(),
+}) => {
+    const existe = await userRepository.findByEmail(email)
+    if (existe) {
+        throw new Error(`Ya existe un usuario con el email ${email}`)
+    }
+
+    const passwordHash = await hashPassword(password)
+    const user = await userRepository.create({
+        companyId,
+        email,
+        passwordHash,
+        role,
+        mustChangePassword,
+        passwordSetAt,
+    })
+
+    const token = signToken(user)
+    return { user, token }
+}
+
+const login = async ({ email, password }) => {
+    const user = await userRepository.findByEmail(email)
+
+    if (!user) {
+        throw new Error('Credenciales invalidas.')
+    }
+
+    if (!user.is_active) {
+        throw new Error('Usuario desactivado. Contacte a RRHH.')
+    }
+
+    await assertCompanyAllowsLogin(user.company_id)
+
+    const valid = await verifyPassword(password, user.password_hash)
     if (!valid) {
-        throw new Error('Credenciales inválidas.')
+        throw new Error('Credenciales invalidas.')
+    }
+
+    if (user.must_change_password || !user.password_set_at) {
+        throw new Error('Debes definir tu contrasena antes de ingresar.')
     }
 
     await userRepository.updateLastLogin(user.id)
@@ -105,9 +125,6 @@ const login = async ({ email, password }) => {
     }
 }
 
-/**
- * Retorna los datos del usuario autenticado (para /me).
- */
 const getMe = async (userId) => {
     const user = await userRepository.findById(userId)
     if (!user) {
@@ -116,13 +133,149 @@ const getMe = async (userId) => {
     return user
 }
 
-// ---------------------------------------------------------------------------
-// Exports
-// ---------------------------------------------------------------------------
+const forgotPassword = async ({ email }) => {
+    const user = await userRepository.findByEmail(email)
+
+    if (!user || !user.is_active) {
+        return getGenericPasswordResetMessage()
+    }
+
+    try {
+        await assertCompanyAllowsLogin(user.company_id)
+    } catch {
+        return getGenericPasswordResetMessage()
+    }
+
+    const code = await passwordTokenService.createCodeToken({
+        userId: user.id,
+        companyId: user.company_id,
+        purpose: 'password_reset',
+    })
+
+    await emailService.sendVerificationCodeEmail({
+        to: user.email,
+        code,
+    })
+
+    return getGenericPasswordResetMessage()
+}
+
+const requestPasswordChangeCode = async ({ userId }) => {
+    const user = await getUserForPasswordFlow(userId)
+
+    const code = await passwordTokenService.createCodeToken({
+        userId: user.id,
+        companyId: user.company_id,
+        purpose: 'password_change',
+    })
+
+    await emailService.sendVerificationCodeEmail({
+        to: user.email,
+        code,
+    })
+
+    return { message: 'Codigo enviado a tu correo.' }
+}
+
+const verifyPasswordCode = async ({ email, code, purpose, requester }) => {
+    if (!['password_reset', 'password_change'].includes(purpose)) {
+        throw new Error('Proposito de codigo invalido.')
+    }
+
+    let user = null
+
+    if (purpose === 'password_reset') {
+        if (!email) throw new Error('email es requerido.')
+        user = await userRepository.findByEmail(email)
+        if (!user) throw new Error('Codigo invalido o expirado.')
+    }
+
+    if (purpose === 'password_change') {
+        if (!requester?.id) throw new Error('Token no proporcionado.')
+        user = await getUserForPasswordFlow(requester.id)
+    }
+
+    if (!user.is_active) {
+        throw new Error('Codigo invalido o expirado.')
+    }
+
+    await assertCompanyAllowsLogin(user.company_id)
+
+    const resetToken = await passwordTokenService.verifyCodeAndCreateLinkToken({
+        userId: user.id,
+        companyId: user.company_id,
+        purpose,
+        code,
+    })
+
+    return { resetToken }
+}
+
+const setPassword = async ({ token, newPassword }) => {
+    validatePasswordStrength(newPassword)
+
+    const client = await pool.connect()
+
+    try {
+        await client.query('BEGIN')
+
+        const tokenRow = await passwordTokenService.findActiveTokenByRawToken(token, client)
+        if (!tokenRow) {
+            throw new Error('Token invalido o expirado.')
+        }
+
+        const user = await getUserForPasswordFlow(tokenRow.user_id)
+        const passwordHash = await hashPassword(newPassword)
+
+        await userRepository.updatePassword({
+            userId: user.id,
+            passwordHash,
+            client,
+        })
+
+        await passwordTokenService.markTokenAsUsed(tokenRow.id, client)
+        await passwordTokenService.invalidatePreviousTokens({
+            userId: user.id,
+            purpose: tokenRow.purpose,
+            client,
+            excludeTokenId: tokenRow.id,
+        })
+
+        await client.query('COMMIT')
+
+        return { message: 'Contrasena actualizada correctamente.' }
+    } catch (error) {
+        await client.query('ROLLBACK')
+        throw error
+    } finally {
+        client.release()
+    }
+}
+
+const sendActivationLink = async ({ userId }) => {
+    const user = await getUserForPasswordFlow(userId)
+
+    const token = await passwordTokenService.createActivationLinkToken({
+        userId: user.id,
+        companyId: user.company_id,
+    })
+
+    await emailService.sendActivationLinkEmail({
+        to: user.email,
+        token,
+    })
+
+    return { message: 'Link de activacion enviado correctamente.' }
+}
 
 export default {
+    forgotPassword,
     register,
     login,
     getMe,
+    requestPasswordChangeCode,
+    sendActivationLink,
+    setPassword,
+    verifyPasswordCode,
     hashPassword,
 }

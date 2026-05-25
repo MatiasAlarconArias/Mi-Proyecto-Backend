@@ -61,8 +61,86 @@ const me = asyncHandler(async (req, res) => {
     res.json({ ok: true, data: user })
 })
 
+/**
+ * POST /auth/forgot-password
+ * Body: { email }
+ */
+const forgotPassword = asyncHandler(async (req, res) => {
+    const { email } = req.body
+
+    if (!email) {
+        return res.status(400).json({ ok: false, error: 'email es requerido.' })
+    }
+
+    const result = await authService.forgotPassword({ email })
+    res.json({ ok: true, data: result })
+})
+
+/**
+ * POST /auth/request-password-change-code
+ * Requiere JWT. Envia codigo al correo del usuario autenticado.
+ */
+const requestPasswordChangeCode = asyncHandler(async (req, res) => {
+    const result = await authService.requestPasswordChangeCode({ userId: req.user.id })
+    res.json({ ok: true, data: result })
+})
+
+/**
+ * POST /auth/verify-password-code
+ * Body reset: { email, code, purpose: "password_reset" }
+ * Body cambio: { code, purpose: "password_change" } + JWT
+ */
+const verifyPasswordCode = asyncHandler(async (req, res) => {
+    const { email, code, purpose } = req.body
+
+    if (!code || !purpose) {
+        return res.status(400).json({ ok: false, error: 'code y purpose son requeridos.' })
+    }
+
+    const result = await authService.verifyPasswordCode({
+        email,
+        code,
+        purpose,
+        requester: req.user ?? null,
+    })
+
+    res.json({ ok: true, data: result })
+})
+
+/**
+ * POST /auth/set-password
+ * Body: { token, newPassword }
+ */
+const setPassword = asyncHandler(async (req, res) => {
+    const { token, newPassword } = req.body
+
+    if (!token || !newPassword) {
+        return res.status(400).json({ ok: false, error: 'token y newPassword son requeridos.' })
+    }
+
+    const result = await authService.setPassword({ token, newPassword })
+    res.json({ ok: true, data: result })
+})
+
+/**
+ * POST /superadmin/users/:id/send-activation-link
+ */
+const sendActivationLink = asyncHandler(async (req, res) => {
+    const result = await authService.sendActivationLink({ userId: req.params.id })
+    res.json({ ok: true, data: result })
+})
+
 // ---------------------------------------------------------------------------
 // Exports
 // ---------------------------------------------------------------------------
 
-export default { login, register, me }
+export default {
+    forgotPassword,
+    login,
+    me,
+    register,
+    requestPasswordChangeCode,
+    sendActivationLink,
+    setPassword,
+    verifyPasswordCode,
+}
