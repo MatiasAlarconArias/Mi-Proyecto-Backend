@@ -8,6 +8,7 @@ router.use(requireAuth)
 
 router.get('/',                     leaveRequestController.getAll)
 router.get('/team-absences',        requireRole('manager', 'admin_rrhh', 'superadmin'), leaveRequestController.teamAbsences)
+router.get('/:id',                  leaveRequestController.getById)
 router.post('/',                    leaveRequestController.create)
 router.patch('/:id/approve',        requireRole('manager', 'admin_rrhh', 'superadmin'), leaveRequestController.approve)
 router.patch('/:id/reject',         requireRole('manager', 'admin_rrhh', 'superadmin'), leaveRequestController.reject)

@@ -5,6 +5,13 @@
 
 import { pool } from '../config/db.js'
 
+const EMPLOYEE_COLUMNS = `
+    id, company_id, user_id, rut, nombre, apellido, email, telefono,
+    fecha_nacimiento, cargo, departamento, fecha_contrato, manager_id,
+    vacation_balance, vacation_balance_cutoff_date, vacation_last_accrual_date,
+    status, created_at, updated_at
+`
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -42,7 +49,8 @@ const findAll = async (companyId, { status, departamento } = {}) => {
     const { rows } = await pool.query(
         `SELECT id, company_id, user_id, rut, nombre, apellido, email, telefono,
                 cargo, departamento, fecha_contrato, manager_id,
-                vacation_balance, status, created_at
+                vacation_balance, vacation_balance_cutoff_date,
+                vacation_last_accrual_date, status, created_at
          FROM employees
          WHERE ${conditions.join(' AND ')}
          ORDER BY apellido, nombre`,
@@ -56,7 +64,7 @@ const findAll = async (companyId, { status, departamento } = {}) => {
  */
 const findById = async (id, companyId) => {
     const { rows } = await pool.query(
-        `SELECT * FROM employees WHERE id = $1 AND company_id = $2`,
+        `SELECT ${EMPLOYEE_COLUMNS} FROM employees WHERE id = $1 AND company_id = $2`,
         [id, companyId]
     )
     return rows[0] ?? null
@@ -67,7 +75,7 @@ const findById = async (id, companyId) => {
  */
 const findByUserId = async (userId, companyId) => {
     const { rows } = await pool.query(
-        `SELECT * FROM employees WHERE user_id = $1 AND company_id = $2`,
+        `SELECT ${EMPLOYEE_COLUMNS} FROM employees WHERE user_id = $1 AND company_id = $2`,
         [userId, companyId]
     )
     return rows[0] ?? null
@@ -78,7 +86,7 @@ const findByUserId = async (userId, companyId) => {
  */
 const findByRut = async (rut, companyId) => {
     const { rows } = await pool.query(
-        `SELECT * FROM employees WHERE rut = $1 AND company_id = $2`,
+        `SELECT ${EMPLOYEE_COLUMNS} FROM employees WHERE rut = $1 AND company_id = $2`,
         [rut, companyId]
     )
     return rows[0] ?? null
@@ -90,18 +98,18 @@ const findByRut = async (rut, companyId) => {
 const create = async ({
     companyId, userId, rut, nombre, apellido, email, telefono,
     fechaNacimiento, cargo, departamento, fechaContrato, managerId,
-    vacationBalance, banco, tipoCuenta, numeroCuenta, afp, isapre,
+    vacationBalance, vacationBalanceCutoffDate, vacationLastAccrualDate,
 }) => {
     const { rows } = await pool.query(
         `INSERT INTO employees (
             company_id, user_id, rut, nombre, apellido, email, telefono,
             fecha_nacimiento, cargo, departamento, fecha_contrato, manager_id,
-            vacation_balance, banco, tipo_cuenta, numero_cuenta, afp, isapre
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
-        RETURNING *`,
+            vacation_balance, vacation_balance_cutoff_date, vacation_last_accrual_date
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+        RETURNING ${EMPLOYEE_COLUMNS}`,
         [companyId, userId, rut, nombre, apellido, email, telefono,
          fechaNacimiento, cargo, departamento, fechaContrato, managerId,
-         vacationBalance ?? 15, banco, tipoCuenta, numeroCuenta, afp, isapre]
+         vacationBalance ?? 0, vacationBalanceCutoffDate, vacationLastAccrualDate]
     )
     return rows[0]
 }
@@ -111,7 +119,9 @@ const create = async ({
  */
 const update = async (id, companyId, fields) => {
     const allowed = ['nombre', 'apellido', 'email', 'telefono', 'cargo',
-                     'departamento', 'fecha_contrato', 'manager_id', 'status', 'vacation_balance']
+                     'departamento', 'fecha_contrato', 'manager_id', 'status',
+                     'vacation_balance', 'vacation_balance_cutoff_date',
+                     'vacation_last_accrual_date']
     const setClauses = []
     const params = [id, companyId]
 
@@ -128,88 +138,8 @@ const update = async (id, companyId, fields) => {
         `UPDATE employees
          SET ${setClauses.join(', ')}
          WHERE id = $1 AND company_id = $2
-         RETURNING *`,
+         RETURNING ${EMPLOYEE_COLUMNS}`,
         params
-    )
-    return rows[0] ?? null
-}
-
-/**
- * Guarda una solicitud de cambio de datos sensibles como pendiente.
- * Requiere columna: ALTER TABLE employees ADD COLUMN IF NOT EXISTS pending_changes JSONB;
- */
-const storePendingChanges = async (id, companyId, changes) => {
-    const { rows } = await pool.query(
-        `UPDATE employees
-         SET pending_changes = $3
-         WHERE id = $1 AND company_id = $2
-         RETURNING *`,
-        [id, companyId, JSON.stringify(changes)]
-    )
-    return rows[0] ?? null
-}
-
-/**
- * Aplica los cambios pendientes a los campos reales y limpia pending_changes.
- */
-const applyPendingChanges = async (id, companyId) => {
-    const { rows } = await pool.query(
-        `UPDATE employees
-         SET banco            = COALESCE((pending_changes->>'banco'),         banco),
-             tipo_cuenta      = COALESCE((pending_changes->>'tipoCuenta'),    tipo_cuenta),
-             numero_cuenta    = COALESCE((pending_changes->>'numeroCuenta'),  numero_cuenta),
-             afp              = COALESCE((pending_changes->>'afp'),           afp),
-             isapre           = COALESCE((pending_changes->>'isapre'),        isapre),
-             pending_changes  = NULL
-         WHERE id = $1 AND company_id = $2 AND pending_changes IS NOT NULL
-         RETURNING *`,
-        [id, companyId]
-    )
-    return rows[0] ?? null
-}
-
-/**
- * Rechaza los cambios pendientes (limpia pending_changes sin aplicar).
- */
-const clearPendingChanges = async (id, companyId) => {
-    const { rows } = await pool.query(
-        `UPDATE employees
-         SET pending_changes = NULL
-         WHERE id = $1 AND company_id = $2
-         RETURNING *`,
-        [id, companyId]
-    )
-    return rows[0] ?? null
-}
-
-/**
- * Lista empleados con solicitudes de datos pendientes.
- */
-const findAllWithPending = async (companyId) => {
-    const { rows } = await pool.query(
-        `SELECT id, rut, nombre, apellido, cargo, departamento, pending_changes, status
-         FROM employees
-         WHERE company_id = $1 AND pending_changes IS NOT NULL
-         ORDER BY apellido, nombre`,
-        [companyId]
-    )
-    return rows
-}
-
-/**
- * Actualiza datos sensibles (banco, AFP, ISAPRE) — solo tras aprobación de RRHH.
- */
-const updateSensitiveData = async (id, companyId, { banco, tipoCuenta, numeroCuenta, afp, isapre }) => {
-    const { rows } = await pool.query(
-        `UPDATE employees
-         SET banco         = COALESCE($3, banco),
-             tipo_cuenta   = COALESCE($4, tipo_cuenta),
-             numero_cuenta = COALESCE($5, numero_cuenta),
-             afp           = COALESCE($6, afp),
-             isapre        = COALESCE($7, isapre)
-         WHERE id = $1 AND company_id = $2
-         RETURNING *`,
-        [id, companyId, banco, tipoCuenta, numeroCuenta, afp, isapre]
     )
     return rows[0] ?? null
 }
@@ -221,7 +151,7 @@ const updateStatus = async (id, companyId, status) => {
     const { rows } = await pool.query(
         `UPDATE employees SET status = $3
          WHERE id = $1 AND company_id = $2
-         RETURNING *`,
+         RETURNING ${EMPLOYEE_COLUMNS}`,
         [id, companyId, status]
     )
     return rows[0] ?? null
@@ -234,7 +164,7 @@ const updateManager = async (id, companyId, managerId) => {
     const { rows } = await pool.query(
         `UPDATE employees SET manager_id = $3
          WHERE id = $1 AND company_id = $2
-         RETURNING *`,
+         RETURNING ${EMPLOYEE_COLUMNS}`,
         [id, companyId, managerId]
     )
     return rows[0] ?? null
@@ -266,6 +196,45 @@ const findDirectReports = async (managerId, companyId) => {
 }
 
 /**
+ * Empleados activos que pueden acumular vacaciones.
+ */
+const findActiveForVacationAccrual = async (companyId = null) => {
+    const params = []
+    const conditions = [`status = 'active'`, `vacation_last_accrual_date IS NOT NULL`]
+
+    if (companyId) {
+        params.push(companyId)
+        conditions.push(`company_id = $${params.length}`)
+    }
+
+    const { rows } = await pool.query(
+        `SELECT id, company_id, vacation_balance, vacation_last_accrual_date
+         FROM employees
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY company_id, apellido, nombre`,
+        params
+    )
+    return rows
+}
+
+/**
+ * Suma dias acumulados y avanza la fecha de ultima acumulacion.
+ */
+const accrueVacationBalance = async (id, companyId, daysToAdd, newLastAccrualDate, expectedLastAccrualDate) => {
+    const { rows } = await pool.query(
+        `UPDATE employees
+         SET vacation_balance = vacation_balance + $3,
+             vacation_last_accrual_date = $4::date
+         WHERE id = $1
+           AND company_id = $2
+           AND vacation_last_accrual_date = $5::date
+         RETURNING ${EMPLOYEE_COLUMNS}`,
+        [id, companyId, daysToAdd, newLastAccrualDate, expectedLastAccrualDate]
+    )
+    return rows[0] ?? null
+}
+
+/**
  * Verifica si el empleado B es subordinado (directo o indirecto) del empleado A.
  * Previene ciclos en el organigrama (CU-RRHH-02).
  */
@@ -282,7 +251,7 @@ const isSubordinate = async (potentialSubordinateId, managerId) => {
  */
 const remove = async (id, companyId) => {
     const { rows } = await pool.query(
-        `DELETE FROM employees WHERE id = $1 AND company_id = $2 RETURNING *`,
+        `DELETE FROM employees WHERE id = $1 AND company_id = $2 RETURNING ${EMPLOYEE_COLUMNS}`,
         [id, companyId]
     )
     return rows[0] ?? null
@@ -300,15 +269,12 @@ export default {
     findByUserId,
     create,
     update,
-    updateSensitiveData,
-    storePendingChanges,
-    applyPendingChanges,
-    clearPendingChanges,
-    findAllWithPending,
     updateStatus,
     updateManager,
     findSubordinates,
     findDirectReports,
+    findActiveForVacationAccrual,
+    accrueVacationBalance,
     isSubordinate,
     remove,
 }

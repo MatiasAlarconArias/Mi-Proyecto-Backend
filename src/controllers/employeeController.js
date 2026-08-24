@@ -51,7 +51,9 @@ const getById = asyncHandler(async (req, res) => {
 const create = asyncHandler(async (req, res) => {
     const { rut, nombre, apellido, email, telefono,
             fechaNacimiento, cargo, departamento, fechaContrato, managerId,
-            vacationBalance, banco, tipoCuenta, numeroCuenta, afp, isapre,
+            vacationBalance, vacationBalanceCutoffDate, vacationLastAccrualDate,
+            vacation_balance, vacation_balance_cutoff_date, vacation_last_accrual_date,
+            imported, isImported, source,
             createUser, password, role } = req.body
 
     const missing = []
@@ -72,7 +74,9 @@ const create = asyncHandler(async (req, res) => {
     const employee = await employeeService.createEmployee(resolveCompanyId(req), {
         rut, nombre, apellido, email, telefono,
         fechaNacimiento, cargo, departamento, fechaContrato, managerId,
-        vacationBalance, banco, tipoCuenta, numeroCuenta, afp, isapre,
+        vacationBalance, vacationBalanceCutoffDate, vacationLastAccrualDate,
+        vacation_balance, vacation_balance_cutoff_date, vacation_last_accrual_date,
+        imported, isImported, source,
         createUser: createUser ?? true,
         password,
         role,
@@ -83,7 +87,7 @@ const create = asyncHandler(async (req, res) => {
 
 /**
  * PATCH /employees/me
- * CU-EMP-05 — El empleado actualiza sus datos no sensibles (ej: teléfono).
+ * CU-EMP-05 — El empleado actualiza sus datos de perfil (ej: teléfono).
  */
 const updateMe = asyncHandler(async (req, res) => {
     const { id: userId } = req.user
@@ -94,50 +98,8 @@ const updateMe = asyncHandler(async (req, res) => {
 })
 
 /**
- * POST /employees/me/data-change-request
- * CU-EMP-05 — El empleado solicita cambio de datos sensibles (banco, AFP, etc).
- * Queda pendiente hasta que RRHH apruebe.
- */
-const requestDataChange = asyncHandler(async (req, res) => {
-    const { id: userId } = req.user
-    const companyId = resolveCompanyId(req)
-    const { banco, tipoCuenta, numeroCuenta, afp, isapre } = req.body
-    const updated = await employeeService.requestDataChange(userId, companyId, {
-        banco, tipoCuenta, numeroCuenta, afp, isapre,
-    })
-    res.json({ ok: true, data: updated })
-})
-
-/**
- * GET /employees/pending-data-changes
- * CU-RRHH-04 — Lista empleados con solicitudes de cambio pendientes.
- */
-const getPendingDataChanges = asyncHandler(async (req, res) => {
-    const list = await employeeService.getEmployeesWithPendingChanges(resolveCompanyId(req))
-    res.json({ ok: true, data: list })
-})
-
-/**
- * PATCH /employees/:id/approve-data-change
- * CU-RRHH-04 — RRHH aprueba los cambios de datos de un empleado.
- */
-const approveDataChange = asyncHandler(async (req, res) => {
-    const updated = await employeeService.approveDataChange(resolveCompanyId(req), req.params.id)
-    res.json({ ok: true, data: updated })
-})
-
-/**
- * PATCH /employees/:id/reject-data-change
- * CU-RRHH-04 — RRHH rechaza los cambios de datos de un empleado.
- */
-const rejectDataChange = asyncHandler(async (req, res) => {
-    const updated = await employeeService.rejectDataChange(resolveCompanyId(req), req.params.id)
-    res.json({ ok: true, data: updated })
-})
-
-/**
  * PATCH /employees/:id
- * CU-EMP-05 — Actualizar datos no sensibles.
+ * CU-EMP-05 — Actualizar datos de perfil.
  */
 const update = asyncHandler(async (req, res) => {
     const updated = await employeeService.updateEmployee(
@@ -198,10 +160,6 @@ const getDirectReports = asyncHandler(async (req, res) => {
 export default {
     getMe,
     updateMe,
-    requestDataChange,
-    getPendingDataChanges,
-    approveDataChange,
-    rejectDataChange,
     getAll,
     getById,
     create,

@@ -14,6 +14,50 @@ import approvalLogRepository  from '../repositories/approvalLogRepo.js'
 const VALID_TYPES   = ['vacation', 'medical', 'personal', 'other']
 const VALID_STATUSES = ['pending', 'approved', 'rejected', 'cancelled']
 
+const parseDateOnly = (value) => {
+    if (!value) return null
+    if (value instanceof Date) {
+        return new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate()))
+    }
+    return new Date(`${String(value).slice(0, 10)}T00:00:00.000Z`)
+}
+
+const completedMonthsBetween = (fromDate, toDate = new Date()) => {
+    const from = parseDateOnly(fromDate)
+    const to = parseDateOnly(toDate)
+    if (!from || Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to < from) return 0
+
+    let months = (to.getUTCFullYear() - from.getUTCFullYear()) * 12
+        + (to.getUTCMonth() - from.getUTCMonth())
+
+    if (to.getUTCDate() < from.getUTCDate()) months -= 1
+    return Math.max(months, 0)
+}
+
+const toNumber = (value) => Number(value ?? 0)
+
+const enrichRequestForApproval = (request) => {
+    if (!request) return request
+
+    const monthsWorked = completedMonthsBetween(request.fecha_contrato)
+    const requestedDays = toNumber(request.days_count)
+    const currentVacationBalance = toNumber(request.vacation_balance)
+    const balanceAfterApproval = request.type === 'vacation' && request.status !== 'approved'
+        ? currentVacationBalance - requestedDays
+        : currentVacationBalance
+
+    return {
+        ...request,
+        monthsWorked,
+        yearsWorked: Math.floor(monthsWorked / 12),
+        currentVacationBalance,
+        requestedDays,
+        balanceAfterApproval,
+    }
+}
+
+const enrichRequestsForApproval = (requests) => requests.map(enrichRequestForApproval)
+
 // ---------------------------------------------------------------------------
 // Casos de uso
 // ---------------------------------------------------------------------------
@@ -38,6 +82,15 @@ const createRequest = async (companyId, employeeId, {
         throw new Error('Empleado no encontrado o inactivo.')
     }
 
+    if (type === 'vacation') {
+        const requestedDays = await leaveRequestRepository.calculateBusinessDays(companyId, startDate, endDate)
+        const currentVacationBalance = toNumber(employee.vacation_balance)
+
+        if (requestedDays > currentVacationBalance) {
+            throw new Error(`Saldo de vacaciones insuficiente. Disponible: ${currentVacationBalance} días, solicitado: ${requestedDays} días.`)
+        }
+    }
+
     const request = await leaveRequestRepository.create({
         companyId, employeeId, type, startDate, endDate, employeeNotes, documentUrl,
     })
@@ -60,7 +113,26 @@ const createRequest = async (companyId, employeeId, {
  * CU-EMP-02 — Historial de solicitudes de un empleado.
  */
 const getMyRequests = async (companyId, employeeId, filters = {}) => {
-    return leaveRequestRepository.findAll(companyId, { ...filters, employeeId })
+    const requests = await leaveRequestRepository.findAll(companyId, { ...filters, employeeId })
+    return enrichRequestsForApproval(requests)
+}
+
+/**
+ * Detalle de una solicitud con contexto para aprobadores.
+ */
+const getRequestById = async (companyId, requestId, requesterEmployeeId, requesterRole) => {
+    const request = await leaveRequestRepository.findById(requestId, companyId)
+    if (!request) throw new Error(`Solicitud no encontrada: ${requestId}`)
+
+    if (requesterRole === 'employee' && request.employee_id !== requesterEmployeeId) {
+        throw new Error('No tienes permiso para ver esta solicitud.')
+    }
+
+    if (requesterRole === 'manager' && request.manager_id !== requesterEmployeeId) {
+        throw new Error('Solo el manager directo puede ver esta solicitud.')
+    }
+
+    return enrichRequestForApproval(request)
 }
 
 /**
@@ -111,7 +183,8 @@ const resolveRequest = async (companyId, requestId, resolverEmployeeId, resolver
         notes:      rejectionReason,
     })
 
-    return updated
+    const refreshed = await leaveRequestRepository.findById(updated.id, companyId)
+    return enrichRequestForApproval(refreshed)
 }
 
 /**
@@ -139,7 +212,8 @@ const cancelRequest = async (companyId, requestId, employeeId) => {
  * CU-JEF-03 / CU-RRHH-XX — Listar solicitudes (admin/manager).
  */
 const getRequests = async (companyId, filters = {}) => {
-    return leaveRequestRepository.findAll(companyId, filters)
+    const requests = await leaveRequestRepository.findAll(companyId, filters)
+    return enrichRequestsForApproval(requests)
 }
 
 /**
@@ -159,6 +233,7 @@ const getTeamAbsences = async (companyId, managerId, fromDate, toDate) => {
 export default {
     createRequest,
     getMyRequests,
+    getRequestById,
     resolveRequest,
     cancelRequest,
     getRequests,

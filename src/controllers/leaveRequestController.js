@@ -40,6 +40,24 @@ const getAll = asyncHandler(async (req, res) => {
 })
 
 /**
+ * GET /leave-requests/:id
+ * Detalle de solicitud con contexto de vacaciones para aprobadores.
+ */
+const getById = asyncHandler(async (req, res) => {
+    const { companyId, role, id: userId } = req.user
+    const requesterEmployeeId = await resolverIdOf(userId, companyId)
+
+    const request = await leaveRequestService.getRequestById(
+        companyId,
+        req.params.id,
+        requesterEmployeeId,
+        role
+    )
+
+    res.json({ ok: true, data: request })
+})
+
+/**
  * POST /leave-requests
  * CU-EMP-01 / CU-EMP-03 — Crear solicitud.
  * Body: { employeeId, type, startDate, endDate, employeeNotes?, documentUrl? }
@@ -150,4 +168,4 @@ const teamAbsences = asyncHandler(async (req, res) => {
 // Exports
 // ---------------------------------------------------------------------------
 
-export default { getAll, create, approve, reject, cancel, teamAbsences }
+export default { getAll, getById, create, approve, reject, cancel, teamAbsences }

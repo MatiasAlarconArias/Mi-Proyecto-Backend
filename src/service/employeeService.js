@@ -35,7 +35,9 @@ const normalizeRut = (rut) => {
 const createEmployee = async (companyId, {
     rut, nombre, apellido, email, telefono,
     fechaNacimiento, cargo, departamento, fechaContrato, managerId,
-    vacationBalance, banco, tipoCuenta, numeroCuenta, afp, isapre,
+    vacationBalance, vacationBalanceCutoffDate, vacationLastAccrualDate,
+    vacation_balance, vacation_balance_cutoff_date, vacation_last_accrual_date,
+    imported = false, isImported = false, source,
     createUser = true, password, role = 'employee',
 }) => {
     // 1. Validar RUT
@@ -73,6 +75,23 @@ const createEmployee = async (companyId, {
         userId = user.id
     }
 
+    const informedVacationBalance = vacationBalance ?? vacation_balance
+    const informedCutoffDate = vacationBalanceCutoffDate ?? vacation_balance_cutoff_date
+    const informedLastAccrualDate = vacationLastAccrualDate ?? vacation_last_accrual_date
+    const isExcelImport = imported || isImported || source === 'excel' || Boolean(informedCutoffDate)
+
+    if (isExcelImport && (informedVacationBalance === undefined || informedVacationBalance === '')) {
+        throw new Error('La importacion Excel debe incluir vacation_balance.')
+    }
+
+    if (isExcelImport && (informedCutoffDate === undefined || informedCutoffDate === '')) {
+        throw new Error('La importacion Excel debe incluir vacation_balance_cutoff_date.')
+    }
+
+    const initialVacationBalance = isExcelImport ? (informedVacationBalance ?? 0) : 0
+    const cutoffDate = isExcelImport ? informedCutoffDate : fechaContrato
+    const lastAccrualDate = isExcelImport ? (informedLastAccrualDate ?? informedCutoffDate) : fechaContrato
+
     // 6. Crear el empleado
     const employee = await employeeRepository.create({
         companyId,
@@ -87,12 +106,9 @@ const createEmployee = async (companyId, {
         departamento,
         fechaContrato,
         managerId,
-        vacationBalance,
-        banco,
-        tipoCuenta,
-        numeroCuenta,
-        afp,
-        isapre,
+        vacationBalance: initialVacationBalance,
+        vacationBalanceCutoffDate: cutoffDate,
+        vacationLastAccrualDate: lastAccrualDate,
     })
 
     return employee
@@ -210,6 +226,10 @@ const updateEmployee = async (companyId, employeeId, fields) => {
     if (fields.manager_id        !== undefined) mapped.manager_id        = fields.manager_id
     if (fields.vacationBalance   !== undefined) mapped.vacation_balance  = fields.vacationBalance
     if (fields.vacation_balance  !== undefined) mapped.vacation_balance  = fields.vacation_balance
+    if (fields.vacationBalanceCutoffDate  !== undefined) mapped.vacation_balance_cutoff_date = fields.vacationBalanceCutoffDate
+    if (fields.vacation_balance_cutoff_date !== undefined) mapped.vacation_balance_cutoff_date = fields.vacation_balance_cutoff_date
+    if (fields.vacationLastAccrualDate  !== undefined) mapped.vacation_last_accrual_date = fields.vacationLastAccrualDate
+    if (fields.vacation_last_accrual_date !== undefined) mapped.vacation_last_accrual_date = fields.vacation_last_accrual_date
     if (fields.status            !== undefined) mapped.status            = fields.status
 
     let updated = null
@@ -217,68 +237,7 @@ const updateEmployee = async (companyId, employeeId, fields) => {
         updated = await employeeRepository.update(employeeId, companyId, mapped)
     }
 
-    // Campos sensibles (banco, AFP, etc.) — el admin RRHH los actualiza directamente
-    const { banco, tipoCuenta, tipo_cuenta, numeroCuenta, numero_cuenta, afp, isapre } = fields
-    const sensitivePatch = {
-        banco,
-        tipoCuenta:   tipoCuenta   ?? tipo_cuenta,
-        numeroCuenta: numeroCuenta ?? numero_cuenta,
-        afp,
-        isapre,
-    }
-    const hasSensitive = Object.values(sensitivePatch).some(v => v !== undefined)
-    if (hasSensitive) {
-        updated = await employeeRepository.updateSensitiveData(employeeId, companyId, sensitivePatch)
-    }
-
     return updated ?? employee
-}
-
-/**
- * Aplicar cambios de datos sensibles tras aprobación de RRHH (CU-RRHH-04).
- */
-const applySensitiveDataChange = async (companyId, employeeId, sensitiveData) => {
-    const employee = await employeeRepository.findById(employeeId, companyId)
-    if (!employee) throw new Error(`Empleado no encontrado: ${employeeId}`)
-    return employeeRepository.updateSensitiveData(employeeId, companyId, sensitiveData)
-}
-
-/**
- * CU-EMP-05 — El empleado solicita un cambio de datos sensibles (banco, AFP, etc).
- * Los cambios quedan en pending_changes hasta que RRHH los apruebe.
- */
-const requestDataChange = async (userId, companyId, changes) => {
-    const employee = await employeeRepository.findByUserId(userId, companyId)
-    if (!employee) throw new Error('Perfil de empleado no encontrado.')
-    if (employee.status !== 'active') throw new Error('Solo empleados activos pueden solicitar cambios.')
-    return employeeRepository.storePendingChanges(employee.id, companyId, changes)
-}
-
-/**
- * CU-RRHH-04 — RRHH aprueba los cambios de datos pendientes de un empleado.
- */
-const approveDataChange = async (companyId, employeeId) => {
-    const employee = await employeeRepository.findById(employeeId, companyId)
-    if (!employee) throw new Error(`Empleado no encontrado: ${employeeId}`)
-    if (!employee.pending_changes) throw new Error('Este empleado no tiene cambios pendientes.')
-    return employeeRepository.applyPendingChanges(employeeId, companyId)
-}
-
-/**
- * CU-RRHH-04 — RRHH rechaza los cambios de datos pendientes de un empleado.
- */
-const rejectDataChange = async (companyId, employeeId) => {
-    const employee = await employeeRepository.findById(employeeId, companyId)
-    if (!employee) throw new Error(`Empleado no encontrado: ${employeeId}`)
-    if (!employee.pending_changes) throw new Error('Este empleado no tiene cambios pendientes.')
-    return employeeRepository.clearPendingChanges(employeeId, companyId)
-}
-
-/**
- * Lista empleados con solicitudes de cambio de datos pendientes.
- */
-const getEmployeesWithPendingChanges = async (companyId) => {
-    return employeeRepository.findAllWithPending(companyId)
 }
 
 // ---------------------------------------------------------------------------
@@ -295,9 +254,4 @@ export default {
     getSubordinates,
     getDirectReports,
     updateEmployee,
-    applySensitiveDataChange,
-    requestDataChange,
-    approveDataChange,
-    rejectDataChange,
-    getEmployeesWithPendingChanges,
 }

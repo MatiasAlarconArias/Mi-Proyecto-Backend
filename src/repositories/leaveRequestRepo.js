@@ -21,7 +21,9 @@ const findAll = async (companyId, { employeeId, status, type, fromDate, toDate }
     const { rows } = await pool.query(
         `SELECT lr.*,
                 e.nombre || ' ' || e.apellido AS employee_name,
-                e.cargo                        AS employee_cargo
+                e.cargo                        AS employee_cargo,
+                e.fecha_contrato,
+                e.vacation_balance
          FROM leave_requests lr
          JOIN employees e ON e.id = lr.employee_id
          WHERE ${conditions.join(' AND ')}
@@ -39,6 +41,8 @@ const findById = async (id, companyId) => {
         `SELECT lr.*,
                 e.nombre || ' ' || e.apellido AS employee_name,
                 e.cargo                        AS employee_cargo,
+                e.fecha_contrato,
+                e.vacation_balance,
                 e.manager_id
          FROM leave_requests lr
          JOIN employees e ON e.id = lr.employee_id
@@ -46,6 +50,17 @@ const findById = async (id, companyId) => {
         [id, companyId]
     )
     return rows[0] ?? null
+}
+
+/**
+ * Calcula dias habiles con la misma funcion usada por el trigger de DB.
+ */
+const calculateBusinessDays = async (companyId, startDate, endDate) => {
+    const { rows } = await pool.query(
+        `SELECT business_days($1, $2, $3) AS days_count`,
+        [startDate, endDate, companyId]
+    )
+    return Number(rows[0]?.days_count ?? 0)
 }
 
 /**
@@ -124,6 +139,7 @@ const findTeamAbsences = async (companyId, managerId, fromDate, toDate) => {
 export default {
     findAll,
     findById,
+    calculateBusinessDays,
     create,
     updateStatus,
     cancel,

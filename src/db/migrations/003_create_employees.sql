@@ -32,15 +32,6 @@ CREATE TABLE employees (
     -- Saldo de vacaciones (días hábiles acumulados según Código del Trabajo)
     vacation_balance    NUMERIC(6, 2)   NOT NULL DEFAULT 15,
 
-    -- Datos bancarios (sensibles — requieren aprobación de RRHH para cambios)
-    banco               VARCHAR(100),
-    tipo_cuenta         VARCHAR(50),
-    numero_cuenta       VARCHAR(50),
-
-    -- Previsión y salud
-    afp                 VARCHAR(100),
-    isapre              VARCHAR(100),
-
     status              employee_status NOT NULL DEFAULT 'active',
     created_at          TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
     updated_at          TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
