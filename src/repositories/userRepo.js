@@ -54,11 +54,11 @@ const updateLastLogin = async (id) => {
 /**
  * Desactiva un usuario (soft delete).
  */
-const deactivate = async (id) => {
+const deactivate = async (id, companyId) => {
     const { rows } = await pool.query(
-        `UPDATE users SET is_active = FALSE WHERE id = $1
+        `UPDATE users SET is_active = FALSE WHERE id = $1 AND company_id = $2
          RETURNING id, email, is_active`,
-        [id]
+        [id, companyId]
     )
     return rows[0] ?? null
 }
@@ -66,10 +66,10 @@ const deactivate = async (id) => {
 /**
  * Elimina un usuario de forma permanente.
  */
-const remove = async (id) => {
+const remove = async (id, companyId) => {
     const { rows } = await pool.query(
-        `DELETE FROM users WHERE id = $1 RETURNING id, email`,
-        [id]
+        `DELETE FROM users WHERE id = $1 AND company_id = $2 RETURNING id, email`,
+        [id, companyId]
     )
     return rows[0] ?? null
 }

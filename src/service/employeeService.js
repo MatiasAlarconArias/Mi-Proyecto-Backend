@@ -39,7 +39,16 @@ const createEmployee = async (companyId, {
     vacation_balance, vacation_balance_cutoff_date, vacation_last_accrual_date,
     imported = false, isImported = false, source,
     createUser = true, password, role = 'employee',
-}) => {
+}, actorRole) => {
+    const assignableRoles = actorRole === 'superadmin'
+        ? ['employee', 'manager', 'admin_rrhh']
+        : ['employee', 'manager']
+
+    if (!assignableRoles.includes(role)) {
+        const error = new Error(`No tiene permiso para asignar el rol: ${role}`)
+        error.statusCode = 403
+        throw error
+    }
     // 1. Validar RUT
     const rutNormalizado = normalizeRut(rut)
 
@@ -182,7 +191,7 @@ const deactivateEmployee = async (companyId, employeeId) => {
 
     // Desactivar también el usuario del portal
     if (employee.user_id) {
-        await userRepository.deactivate(employee.user_id)
+        await userRepository.deactivate(employee.user_id, companyId)
     }
 
     return employeeRepository.updateStatus(employeeId, companyId, 'inactive')
@@ -205,7 +214,7 @@ const reassignManager = async (companyId, employeeId, newManagerId) => {
         if (!manager) throw new Error(`Manager no encontrado: ${newManagerId}`)
 
         // Detectar ciclo: si el nuevo manager es subordinado del empleado
-        const isCycle = await employeeRepository.isSubordinate(newManagerId, employeeId)
+        const isCycle = await employeeRepository.isSubordinate(newManagerId, employeeId, companyId)
         if (isCycle) {
             throw new Error('Asignación inválida: generaría un ciclo en el organigrama.')
         }
@@ -220,7 +229,7 @@ const reassignManager = async (companyId, employeeId, newManagerId) => {
 const getSubordinates = async (companyId, managerId) => {
     const manager = await employeeRepository.findById(managerId, companyId)
     if (!manager) throw new Error(`Manager no encontrado: ${managerId}`)
-    return employeeRepository.findSubordinates(managerId)
+    return employeeRepository.findSubordinates(managerId, companyId)
 }
 
 /**
@@ -238,6 +247,15 @@ const updateEmployee = async (companyId, employeeId, fields) => {
     const employee = await employeeRepository.findById(employeeId, companyId)
     if (!employee) throw new Error(`Empleado no encontrado: ${employeeId}`)
 
+    const requestedManagerId = fields.managerId !== undefined
+        ? (fields.managerId || null)
+        : fields.manager_id
+
+    let updated = null
+    if (fields.managerId !== undefined || fields.manager_id !== undefined) {
+        updated = await reassignManager(companyId, employeeId, requestedManagerId ?? null)
+    }
+
     // Mapear camelCase → snake_case para los campos generales
     const mapped = {}
     if (fields.nombre            !== undefined) mapped.nombre            = fields.nombre
@@ -248,17 +266,13 @@ const updateEmployee = async (companyId, employeeId, fields) => {
     if (fields.departamento      !== undefined) mapped.departamento      = fields.departamento
     if (fields.fechaContrato     !== undefined) mapped.fecha_contrato    = fields.fechaContrato
     if (fields.fecha_contrato    !== undefined) mapped.fecha_contrato    = fields.fecha_contrato
-    if (fields.managerId         !== undefined) mapped.manager_id        = fields.managerId || null
-    if (fields.manager_id        !== undefined) mapped.manager_id        = fields.manager_id
     if (fields.vacationBalance   !== undefined) mapped.vacation_balance  = fields.vacationBalance
     if (fields.vacation_balance  !== undefined) mapped.vacation_balance  = fields.vacation_balance
     if (fields.vacationBalanceCutoffDate  !== undefined) mapped.vacation_balance_cutoff_date = fields.vacationBalanceCutoffDate
     if (fields.vacation_balance_cutoff_date !== undefined) mapped.vacation_balance_cutoff_date = fields.vacation_balance_cutoff_date
     if (fields.vacationLastAccrualDate  !== undefined) mapped.vacation_last_accrual_date = fields.vacationLastAccrualDate
     if (fields.vacation_last_accrual_date !== undefined) mapped.vacation_last_accrual_date = fields.vacation_last_accrual_date
-    if (fields.status            !== undefined) mapped.status            = fields.status
 
-    let updated = null
     if (Object.keys(mapped).length > 0) {
         updated = await employeeRepository.update(employeeId, companyId, mapped)
     }

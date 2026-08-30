@@ -37,7 +37,7 @@ const updateChecklist = async (companyId, checklistId, fields) => {
 const getChecklistTasks = async (companyId, checklistId) => {
     const checklist = await onboardingRepository.findChecklistById(checklistId, companyId)
     if (!checklist) throw new Error(`Checklist no encontrado: ${checklistId}`)
-    return onboardingRepository.findTasks(checklistId)
+    return onboardingRepository.findTasks(checklistId, companyId)
 }
 
 const addTask = async (companyId, checklistId, {
@@ -45,6 +45,13 @@ const addTask = async (companyId, checklistId, {
 }) => {
     const checklist = await onboardingRepository.findChecklistById(checklistId, companyId)
     if (!checklist) throw new Error(`Checklist no encontrado: ${checklistId}`)
+
+    if (dependsOnTaskId) {
+        const dependency = await onboardingRepository.findTaskById(dependsOnTaskId, companyId)
+        if (!dependency || dependency.checklist_id !== checklistId) {
+            throw new Error('La tarea dependiente no pertenece a este checklist.')
+        }
+    }
 
     return onboardingRepository.createTask({
         checklistId, companyId, orderIndex, title, description, requiresDocument, dependsOnTaskId,
@@ -106,7 +113,7 @@ const getEmployeeOnboarding = async (companyId, employeeId) => {
 
     // Retornar el más reciente con sus tareas
     const latest = onboardings[0]
-    const tasks  = await onboardingRepository.findOnboardingTasks(latest.id)
+    const tasks  = await onboardingRepository.findOnboardingTasks(latest.id, companyId)
     return { ...latest, tasks }
 }
 
@@ -114,8 +121,15 @@ const getEmployeeOnboarding = async (companyId, employeeId) => {
  * CU-EMP-06 — Marcar una tarea como completada.
  */
 const completeTask = async (companyId, onboardingId, taskId, { employeeId, documentUrl }) => {
+    const onboarding = await onboardingRepository.findOnboardingById(onboardingId, companyId)
+    if (!onboarding || onboarding.employee_id !== employeeId) {
+        const error = new Error('Onboarding no encontrado.')
+        error.statusCode = 404
+        throw error
+    }
+
     // Verificar que la tarea no esté bloqueada por una dependencia
-    const tasks    = await onboardingRepository.findOnboardingTasks(onboardingId)
+    const tasks    = await onboardingRepository.findOnboardingTasks(onboardingId, companyId)
     const taskRow  = tasks.find(t => t.task_id === taskId)
 
     if (!taskRow) throw new Error(`Tarea no encontrada en este onboarding.`)

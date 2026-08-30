@@ -8,11 +8,12 @@ import { pool } from '../config/db.js'
 /**
  * Lista solicitudes con filtros opcionales.
  */
-const findAll = async (companyId, { employeeId, status, type, fromDate, toDate } = {}) => {
+const findAll = async (companyId, { employeeId, managerId, status, type, fromDate, toDate } = {}) => {
     const conditions = [`lr.company_id = $1`]
     const params     = [companyId]
 
     if (employeeId) { params.push(employeeId); conditions.push(`lr.employee_id = $${params.length}`) }
+    if (managerId)  { params.push(managerId);  conditions.push(`e.manager_id = $${params.length}`) }
     if (status)     { params.push(status);     conditions.push(`lr.status = $${params.length}`) }
     if (type)       { params.push(type);       conditions.push(`lr.type = $${params.length}`) }
     if (fromDate)   { params.push(fromDate);   conditions.push(`lr.start_date >= $${params.length}`) }
@@ -25,7 +26,7 @@ const findAll = async (companyId, { employeeId, status, type, fromDate, toDate }
                 e.fecha_contrato,
                 e.vacation_balance
          FROM leave_requests lr
-         JOIN employees e ON e.id = lr.employee_id
+         JOIN employees e ON e.id = lr.employee_id AND e.company_id = lr.company_id
          WHERE ${conditions.join(' AND ')}
          ORDER BY lr.created_at DESC`,
         params
@@ -45,7 +46,7 @@ const findById = async (id, companyId) => {
                 e.vacation_balance,
                 e.manager_id
          FROM leave_requests lr
-         JOIN employees e ON e.id = lr.employee_id
+         JOIN employees e ON e.id = lr.employee_id AND e.company_id = lr.company_id
          WHERE lr.id = $1 AND lr.company_id = $2`,
         [id, companyId]
     )
@@ -120,7 +121,7 @@ const findTeamAbsences = async (companyId, managerId, fromDate, toDate) => {
         `SELECT lr.id, lr.employee_id, lr.type, lr.start_date, lr.end_date, lr.days_count,
                 e.nombre || ' ' || e.apellido AS employee_name
          FROM leave_requests lr
-         JOIN employees e ON e.id = lr.employee_id
+         JOIN employees e ON e.id = lr.employee_id AND e.company_id = lr.company_id
          WHERE lr.company_id = $1
            AND e.manager_id = $2
            AND lr.status = 'approved'

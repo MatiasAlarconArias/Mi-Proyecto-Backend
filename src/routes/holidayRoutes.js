@@ -1,10 +1,11 @@
 import { Router } from 'express'
 import holidayController from '../controllers/holidayController.js'
-import { requireAuth, requireRole } from '../middlewares/auth.js'
+import { requireAuth, requireRole, requireTenant } from '../middlewares/auth.js'
 
 const router = Router()
 
 router.use(requireAuth)
+router.use(requireTenant)
 
 router.get('/',       holidayController.getAll)
 router.post('/',      requireRole('admin_rrhh', 'superadmin'), holidayController.create)

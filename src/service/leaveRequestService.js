@@ -223,6 +223,8 @@ const getTeamAbsences = async (companyId, managerId, fromDate, toDate) => {
     if (!fromDate || !toDate) {
         throw new Error('fromDate y toDate son requeridos.')
     }
+    const manager = await employeeRepository.findById(managerId, companyId)
+    if (!manager) throw new Error('Manager no encontrado en este tenant.')
     return leaveRequestRepository.findTeamAbsences(companyId, managerId, fromDate, toDate)
 }
 

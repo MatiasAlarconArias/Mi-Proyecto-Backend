@@ -36,10 +36,11 @@ const findTemplates = async (companyId, type) => {
 /**
  * Busca una plantilla por ID.
  */
-const findTemplateById = async (id) => {
+const findTemplateById = async (id, companyId) => {
     const { rows } = await pool.query(
-        `SELECT * FROM certificate_templates WHERE id = $1`,
-        [id]
+        `SELECT * FROM certificate_templates
+         WHERE id = $1 AND (company_id IS NULL OR company_id = $2)`,
+        [id, companyId]
     )
     return rows[0] ?? null
 }
@@ -93,18 +94,18 @@ const create = async ({ companyId, employeeId, templateId, type, snapshotData })
 /**
  * Actualiza el certificado tras la generación del PDF.
  */
-const updateAfterGeneration = async (id, { r2Key, r2Url, sha256Hash, status, errorMessage }) => {
+const updateAfterGeneration = async (id, companyId, { r2Key, r2Url, sha256Hash, status, errorMessage }) => {
     const { rows } = await pool.query(
         `UPDATE certificates
-         SET r2_key        = $2,
-             r2_url        = $3,
-             sha256_hash   = $4,
-             status        = $5,
-             error_message = $6,
-             generated_at  = CASE WHEN $5 = 'generated' THEN NOW() ELSE NULL END
-         WHERE id = $1
+         SET r2_key        = $3,
+             r2_url        = $4,
+             sha256_hash   = $5,
+             status        = $6,
+             error_message = $7,
+             generated_at  = CASE WHEN $6 = 'generated' THEN NOW() ELSE NULL END
+         WHERE id = $1 AND company_id = $2
          RETURNING *`,
-        [id, r2Key, r2Url, sha256Hash, status, errorMessage]
+        [id, companyId, r2Key, r2Url, sha256Hash, status, errorMessage]
     )
     return rows[0] ?? null
 }
@@ -113,18 +114,18 @@ const updateAfterGeneration = async (id, { r2Key, r2Url, sha256Hash, status, err
  * Lista certificados de un empleado o empresa.
  */
 const findAll = async (companyId, { employeeId, type, status } = {}) => {
-    const conditions = [`company_id = $1`]
+    const conditions = [`c.company_id = $1`]
     const params     = [companyId]
 
-    if (employeeId) { params.push(employeeId); conditions.push(`employee_id = $${params.length}`) }
-    if (type)       { params.push(type);       conditions.push(`type = $${params.length}`) }
-    if (status)     { params.push(status);     conditions.push(`status = $${params.length}`) }
+    if (employeeId) { params.push(employeeId); conditions.push(`c.employee_id = $${params.length}`) }
+    if (type)       { params.push(type);       conditions.push(`c.type = $${params.length}`) }
+    if (status)     { params.push(status);     conditions.push(`c.status = $${params.length}`) }
 
     const { rows } = await pool.query(
         `SELECT c.*,
                 e.nombre || ' ' || e.apellido AS employee_name
          FROM certificates c
-         JOIN employees e ON e.id = c.employee_id
+         JOIN employees e ON e.id = c.employee_id AND e.company_id = c.company_id
          WHERE ${conditions.join(' AND ')}
          ORDER BY c.created_at DESC`,
         params

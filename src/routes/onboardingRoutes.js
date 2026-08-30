@@ -1,10 +1,11 @@
 import { Router } from 'express'
 import onboardingController from '../controllers/onboardingController.js'
-import { requireAuth, requireRole } from '../middlewares/auth.js'
+import { requireAuth, requireRole, requireTenant } from '../middlewares/auth.js'
 
 const router = Router()
 
 router.use(requireAuth)
+router.use(requireTenant)
 
 // Checklists — solo RRHH los gestiona
 router.get('/checklists',                               requireRole('admin_rrhh', 'superadmin'), onboardingController.getChecklists)

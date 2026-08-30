@@ -60,7 +60,7 @@ const findAll = async (companyId, { entityType, entityId, actorId, fromDate, toD
         `SELECT al.*,
                 e.nombre || ' ' || e.apellido AS actor_name
          FROM approval_log al
-         LEFT JOIN employees e ON e.id = al.actor_id
+         LEFT JOIN employees e ON e.id = al.actor_id AND e.company_id = al.company_id
          WHERE ${conditions.join(' AND ')}
          ORDER BY al.created_at DESC
          LIMIT $${params.length - 1} OFFSET $${params.length}`,
@@ -77,7 +77,7 @@ const findByEntity = async (companyId, entityType, entityId) => {
         `SELECT al.*,
                 e.nombre || ' ' || e.apellido AS actor_name
          FROM approval_log al
-         LEFT JOIN employees e ON e.id = al.actor_id
+         LEFT JOIN employees e ON e.id = al.actor_id AND e.company_id = al.company_id
          WHERE al.company_id = $1 AND al.entity_type = $2 AND al.entity_id = $3
          ORDER BY al.created_at ASC`,
         [companyId, entityType, entityId]

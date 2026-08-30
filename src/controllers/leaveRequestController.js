@@ -19,8 +19,11 @@ const asyncHandler = (fn) => (req, res, next) =>
  * Filtros: ?status= &type= &employeeId= &fromDate= &toDate=
  */
 const getAll = asyncHandler(async (req, res) => {
-    const { companyId, role, id: userId } = req.user
+    const { role, id: userId } = req.user
+    const companyId = req.tenantId
     const { status, type, employeeId, fromDate, toDate } = req.query
+
+    if (!companyId) return res.status(400).json({ ok: false, error: 'Debe seleccionar un tenant.' })
 
     let requests
     if (role === 'employee') {
@@ -30,6 +33,19 @@ const getAll = asyncHandler(async (req, res) => {
         requests = await leaveRequestService.getMyRequests(companyId, emp.id, {
             status, type, fromDate, toDate,
         })
+    } else if (role === 'manager') {
+        const manager = await employeeRepository.findByUserId(userId, companyId)
+        if (!manager) return res.status(404).json({ ok: false, error: 'Perfil de manager no encontrado.' })
+
+        if (employeeId === manager.id) {
+            requests = await leaveRequestService.getMyRequests(companyId, manager.id, {
+                status, type, fromDate, toDate,
+            })
+        } else {
+            requests = await leaveRequestService.getRequests(companyId, {
+                status, type, employeeId, fromDate, toDate, managerId: manager.id,
+            })
+        }
     } else {
         requests = await leaveRequestService.getRequests(companyId, {
             status, type, employeeId, fromDate, toDate,
@@ -44,7 +60,9 @@ const getAll = asyncHandler(async (req, res) => {
  * Detalle de solicitud con contexto de vacaciones para aprobadores.
  */
 const getById = asyncHandler(async (req, res) => {
-    const { companyId, role, id: userId } = req.user
+    const { role, id: userId } = req.user
+    const companyId = req.tenantId
+    if (!companyId) return res.status(400).json({ ok: false, error: 'Debe seleccionar un tenant.' })
     const requesterEmployeeId = await resolverIdOf(userId, companyId)
 
     const request = await leaveRequestService.getRequestById(
@@ -60,14 +78,14 @@ const getById = asyncHandler(async (req, res) => {
 /**
  * POST /leave-requests
  * CU-EMP-01 / CU-EMP-03 — Crear solicitud.
- * Body: { employeeId, type, startDate, endDate, employeeNotes?, documentUrl? }
+ * Body: { type, startDate, endDate, employeeNotes?, documentUrl? }
  */
 const create = asyncHandler(async (req, res) => {
-    const { companyId } = req.user
+    const companyId = req.tenantId
     const { employeeId, type, startDate, endDate, employeeNotes, documentUrl } = req.body
+    const authenticatedEmployeeId = await resolverIdOf(req.user.id, companyId)
 
     const missing = []
-    if (!employeeId) missing.push('employeeId')
     if (!startDate)  missing.push('startDate')
     if (!endDate)    missing.push('endDate')
 
@@ -78,7 +96,14 @@ const create = asyncHandler(async (req, res) => {
         })
     }
 
-    const request = await leaveRequestService.createRequest(companyId, employeeId, {
+    if (!authenticatedEmployeeId) {
+        return res.status(403).json({ ok: false, error: 'El usuario no tiene un perfil de empleado.' })
+    }
+    if (employeeId && employeeId !== authenticatedEmployeeId) {
+        return res.status(403).json({ ok: false, error: 'No puede crear solicitudes para otro empleado.' })
+    }
+
+    const request = await leaveRequestService.createRequest(companyId, authenticatedEmployeeId, {
         type, startDate, endDate, employeeNotes, documentUrl,
     })
 
@@ -99,7 +124,8 @@ async function resolverIdOf(userId, companyId) {
  * CU-JEF-01 / CU-JEF-02 — Aprobar solicitud.
  */
 const approve = asyncHandler(async (req, res) => {
-    const { companyId, role, id: userId } = req.user
+    const { role, id: userId } = req.user
+    const companyId = req.tenantId
     const resolverEmployeeId = await resolverIdOf(userId, companyId)
 
     const updated = await leaveRequestService.resolveRequest(
@@ -115,7 +141,8 @@ const approve = asyncHandler(async (req, res) => {
  * Body: { rejectionReason }
  */
 const reject = asyncHandler(async (req, res) => {
-    const { companyId, role, id: userId } = req.user
+    const { role, id: userId } = req.user
+    const companyId = req.tenantId
     const { rejectionReason } = req.body
 
     if (!rejectionReason) {
@@ -134,17 +161,21 @@ const reject = asyncHandler(async (req, res) => {
 /**
  * PATCH /leave-requests/:id/cancel
  * El empleado cancela su propia solicitud pendiente.
- * Body: { employeeId }
+ * El empleado se deriva del usuario autenticado; no se acepta identidad del cliente.
  */
 const cancel = asyncHandler(async (req, res) => {
-    const { companyId } = req.user
+    const companyId = req.tenantId
     const { employeeId } = req.body
+    const authenticatedEmployeeId = await resolverIdOf(req.user.id, companyId)
 
-    if (!employeeId) {
-        return res.status(400).json({ ok: false, error: 'employeeId es requerido.' })
+    if (!authenticatedEmployeeId) {
+        return res.status(403).json({ ok: false, error: 'El usuario no tiene un perfil de empleado.' })
+    }
+    if (employeeId && employeeId !== authenticatedEmployeeId) {
+        return res.status(403).json({ ok: false, error: 'No puede cancelar solicitudes de otro empleado.' })
     }
 
-    const cancelled = await leaveRequestService.cancelRequest(companyId, req.params.id, employeeId)
+    const cancelled = await leaveRequestService.cancelRequest(companyId, req.params.id, authenticatedEmployeeId)
     res.json({ ok: true, data: cancelled })
 })
 
@@ -153,14 +184,19 @@ const cancel = asyncHandler(async (req, res) => {
  * CU-EMP-07 / CU-JEF-03 — Calendario de ausencias del equipo.
  */
 const teamAbsences = asyncHandler(async (req, res) => {
-    const { companyId } = req.user
+    const companyId = req.tenantId
     const { managerId, fromDate, toDate } = req.query
+    let authorizedManagerId = managerId
 
-    if (!managerId) {
+    if (req.user.role === 'manager') {
+        authorizedManagerId = await resolverIdOf(req.user.id, companyId)
+    }
+
+    if (!authorizedManagerId) {
         return res.status(400).json({ ok: false, error: 'managerId es requerido.' })
     }
 
-    const absences = await leaveRequestService.getTeamAbsences(companyId, managerId, fromDate, toDate)
+    const absences = await leaveRequestService.getTeamAbsences(companyId, authorizedManagerId, fromDate, toDate)
     res.json({ ok: true, data: absences })
 })
 

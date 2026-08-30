@@ -80,14 +80,22 @@ const updateChecklist = async (id, companyId, { name, isActive }) => {
 /**
  * Lista tareas de un checklist ordenadas por order_index.
  */
-const findTasks = async (checklistId) => {
+const findTasks = async (checklistId, companyId) => {
     const { rows } = await pool.query(
         `SELECT * FROM onboarding_tasks
-         WHERE checklist_id = $1
+         WHERE checklist_id = $1 AND company_id = $2
          ORDER BY order_index ASC`,
-        [checklistId]
+        [checklistId, companyId]
     )
     return rows
+}
+
+const findTaskById = async (id, companyId) => {
+    const { rows } = await pool.query(
+        `SELECT * FROM onboarding_tasks WHERE id = $1 AND company_id = $2`,
+        [id, companyId]
+    )
+    return rows[0] ?? null
 }
 
 /**
@@ -139,8 +147,8 @@ const createEmployeeOnboarding = async ({ companyId, employeeId, checklistId }) 
             `INSERT INTO employee_onboarding_tasks (onboarding_id, task_id, company_id)
              SELECT $1, id, company_id
              FROM onboarding_tasks
-             WHERE checklist_id = $2`,
-            [onboarding.id, checklistId]
+             WHERE checklist_id = $2 AND company_id = $3`,
+            [onboarding.id, checklistId, companyId]
         )
 
         await client.query('COMMIT')
@@ -162,7 +170,7 @@ const findEmployeeOnboarding = async (employeeId, companyId) => {
                 oc.name AS checklist_name,
                 oc.cargo
          FROM employee_onboarding eo
-         JOIN onboarding_checklists oc ON oc.id = eo.checklist_id
+         JOIN onboarding_checklists oc ON oc.id = eo.checklist_id AND oc.company_id = eo.company_id
          WHERE eo.employee_id = $1 AND eo.company_id = $2
          ORDER BY eo.created_at DESC`,
         [employeeId, companyId]
@@ -170,18 +178,26 @@ const findEmployeeOnboarding = async (employeeId, companyId) => {
     return rows
 }
 
+const findOnboardingById = async (id, companyId) => {
+    const { rows } = await pool.query(
+        `SELECT * FROM employee_onboarding WHERE id = $1 AND company_id = $2`,
+        [id, companyId]
+    )
+    return rows[0] ?? null
+}
+
 /**
  * Retorna el detalle de tareas de un onboarding.
  */
-const findOnboardingTasks = async (onboardingId) => {
+const findOnboardingTasks = async (onboardingId, companyId) => {
     const { rows } = await pool.query(
         `SELECT eot.*, ot.title, ot.description, ot.order_index,
                 ot.requires_document, ot.depends_on_task_id
          FROM employee_onboarding_tasks eot
-         JOIN onboarding_tasks ot ON ot.id = eot.task_id
-         WHERE eot.onboarding_id = $1
+         JOIN onboarding_tasks ot ON ot.id = eot.task_id AND ot.company_id = eot.company_id
+         WHERE eot.onboarding_id = $1 AND eot.company_id = $2
          ORDER BY ot.order_index ASC`,
-        [onboardingId]
+        [onboardingId, companyId]
     )
     return rows
 }
@@ -222,9 +238,9 @@ const findActiveOnboardings = async (companyId, managerId) => {
                 COUNT(eot.id)                  AS total_tasks,
                 COUNT(CASE WHEN eot.status = 'completed' THEN 1 END) AS completed_tasks
          FROM employee_onboarding eo
-         JOIN employees e           ON e.id = eo.employee_id
-         JOIN onboarding_checklists oc ON oc.id = eo.checklist_id
-         LEFT JOIN employee_onboarding_tasks eot ON eot.onboarding_id = eo.id
+         JOIN employees e           ON e.id = eo.employee_id AND e.company_id = eo.company_id
+         JOIN onboarding_checklists oc ON oc.id = eo.checklist_id AND oc.company_id = eo.company_id
+         LEFT JOIN employee_onboarding_tasks eot ON eot.onboarding_id = eo.id AND eot.company_id = eo.company_id
          WHERE eo.company_id = $1 ${managerFilter}
            AND eo.status != 'completed'
          GROUP BY eo.id, e.nombre, e.apellido, e.cargo, oc.name
@@ -245,10 +261,12 @@ export default {
     createChecklist,
     updateChecklist,
     findTasks,
+    findTaskById,
     createTask,
     deleteTask,
     createEmployeeOnboarding,
     findEmployeeOnboarding,
+    findOnboardingById,
     findOnboardingTasks,
     completeTask,
     findActiveOnboardings,

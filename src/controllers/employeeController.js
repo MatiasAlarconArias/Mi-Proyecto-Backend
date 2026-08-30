@@ -8,7 +8,25 @@ import employeeService from '../service/employeeService.js'
 const asyncHandler = (fn) => (req, res, next) =>
     Promise.resolve(fn(req, res, next)).catch(next)
 
-const resolveCompanyId = (req) => req.query.companyId ?? req.user.companyId
+const resolveCompanyId = (req) => {
+    if (!req.tenantId) {
+        const error = new Error('Debe seleccionar un tenant válido.')
+        error.statusCode = 400
+        throw error
+    }
+    return req.tenantId
+}
+
+const requireOwnManagerScope = async (req) => {
+    if (req.user.role !== 'manager') return
+
+    const manager = await employeeService.getMyProfile(req.user.id, req.user.companyId)
+    if (manager.id !== req.params.id) {
+        const error = new Error('No puede consultar el equipo de otro manager.')
+        error.statusCode = 403
+        throw error
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Handlers
@@ -79,7 +97,7 @@ const create = asyncHandler(async (req, res) => {
         createUser: createUser ?? true,
         password,
         role,
-    })
+    }, req.user.role)
 
     res.status(201).json({ ok: true, data: employee })
 })
@@ -136,6 +154,7 @@ const reassignManager = asyncHandler(async (req, res) => {
  * CU-RRHH-02 — Organigrama completo bajo un manager.
  */
 const getSubordinates = asyncHandler(async (req, res) => {
+    await requireOwnManagerScope(req)
     const tree = await employeeService.getSubordinates(resolveCompanyId(req), req.params.id)
     res.json({ ok: true, data: tree })
 })
@@ -145,6 +164,7 @@ const getSubordinates = asyncHandler(async (req, res) => {
  * CU-JEF-03 — Subordinados directos de un manager.
  */
 const getDirectReports = asyncHandler(async (req, res) => {
+    await requireOwnManagerScope(req)
     const reports = await employeeService.getDirectReports(resolveCompanyId(req), req.params.id)
     res.json({ ok: true, data: reports })
 })

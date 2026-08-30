@@ -14,7 +14,7 @@ const asyncHandler = (fn) => (req, res, next) =>
  */
 const getAll = asyncHandler(async (req, res) => {
     const { year } = req.query
-    const holidays = await holidayService.getHolidays(req.user.companyId, year)
+    const holidays = await holidayService.getHolidays(req.tenantId, year)
     res.json({ ok: true, data: holidays })
 })
 
@@ -30,7 +30,7 @@ const create = asyncHandler(async (req, res) => {
         return res.status(400).json({ ok: false, error: 'date y name son requeridos.' })
     }
 
-    const holiday = await holidayService.addHoliday(req.user.companyId, { date, name })
+    const holiday = await holidayService.addHoliday(req.tenantId, { date, name })
     res.status(201).json({ ok: true, data: holiday })
 })
 
@@ -46,7 +46,7 @@ const update = asyncHandler(async (req, res) => {
         return res.status(400).json({ ok: false, error: 'date y name son requeridos.' })
     }
 
-    const holiday = await holidayService.updateHoliday(req.user.companyId, req.params.id, { date, name })
+    const holiday = await holidayService.updateHoliday(req.tenantId, req.params.id, { date, name })
     res.json({ ok: true, data: holiday })
 })
 
@@ -55,7 +55,7 @@ const update = asyncHandler(async (req, res) => {
  * CU-RRHH-03 — Eliminar feriado propio de la empresa.
  */
 const remove = asyncHandler(async (req, res) => {
-    const deleted = await holidayService.removeHoliday(req.user.companyId, req.params.id)
+    const deleted = await holidayService.removeHoliday(req.tenantId, req.params.id)
     res.json({ ok: true, data: deleted })
 })
 

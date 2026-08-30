@@ -1,7 +1,11 @@
 import { Router } from 'express'
 import companyController from '../controllers/Companycontroller.js'
+import { requireAuth, requireRole } from '../middlewares/auth.js'
 
 const router = Router()
+
+router.use(requireAuth)
+router.use(requireRole('superadmin'))
 
 router.get('/',                     companyController.getAll)
 router.get('/:id',                  companyController.getById)

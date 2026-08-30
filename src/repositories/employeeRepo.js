@@ -173,10 +173,22 @@ const updateManager = async (id, companyId, managerId) => {
 /**
  * Retorna el árbol de subordinados usando el CTE recursivo de la DB.
  */
-const findSubordinates = async (managerId) => {
+const findSubordinates = async (managerId, companyId) => {
     const { rows } = await pool.query(
-        `SELECT * FROM get_subordinates($1)`,
-        [managerId]
+        `WITH RECURSIVE org AS (
+            SELECT e.id, e.nombre, e.apellido, e.cargo, e.manager_id, 1 AS depth
+            FROM employees e
+            WHERE e.manager_id = $1 AND e.company_id = $2 AND e.status = 'active'
+
+            UNION ALL
+
+            SELECT e.id, e.nombre, e.apellido, e.cargo, e.manager_id, org.depth + 1
+            FROM employees e
+            INNER JOIN org ON e.manager_id = org.id
+            WHERE e.company_id = $2 AND e.status = 'active'
+         )
+         SELECT * FROM org`,
+        [managerId, companyId]
     )
     return rows
 }
@@ -238,10 +250,22 @@ const accrueVacationBalance = async (id, companyId, daysToAdd, newLastAccrualDat
  * Verifica si el empleado B es subordinado (directo o indirecto) del empleado A.
  * Previene ciclos en el organigrama (CU-RRHH-02).
  */
-const isSubordinate = async (potentialSubordinateId, managerId) => {
+const isSubordinate = async (potentialSubordinateId, managerId, companyId) => {
     const { rows } = await pool.query(
-        `SELECT id FROM get_subordinates($1) WHERE id = $2`,
-        [managerId, potentialSubordinateId]
+        `WITH RECURSIVE org AS (
+            SELECT e.id
+            FROM employees e
+            WHERE e.manager_id = $1 AND e.company_id = $3
+
+            UNION ALL
+
+            SELECT e.id
+            FROM employees e
+            INNER JOIN org ON e.manager_id = org.id
+            WHERE e.company_id = $3
+         )
+         SELECT id FROM org WHERE id = $2`,
+        [managerId, potentialSubordinateId, companyId]
     )
     return rows.length > 0
 }

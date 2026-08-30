@@ -13,7 +13,7 @@ const asyncHandler = (fn) => (req, res, next) =>
  * Filtros: ?entityType= &entityId= &actorId= &fromDate= &toDate= &limit= &offset=
  */
 const getAll = asyncHandler(async (req, res) => {
-    const { companyId } = req.user
+    const companyId = req.tenantId
     const { entityType, entityId, actorId, fromDate, toDate, limit, offset } = req.query
 
     const entries = await approvalLogRepository.findAll(companyId, {
@@ -30,7 +30,7 @@ const getAll = asyncHandler(async (req, res) => {
  * Historial de una entidad específica.
  */
 const getByEntity = asyncHandler(async (req, res) => {
-    const { companyId } = req.user
+    const companyId = req.tenantId
     const { entityType, entityId } = req.params
 
     const entries = await approvalLogRepository.findByEntity(companyId, entityType, entityId)

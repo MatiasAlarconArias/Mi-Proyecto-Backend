@@ -4,15 +4,29 @@
 // =============================================================================
 
 import certificateService from '../service/certificateService.js'
+import employeeRepository from '../repositories/employeeRepo.js'
 
 const asyncHandler = (fn) => (req, res, next) =>
     Promise.resolve(fn(req, res, next)).catch(next)
 
+const resolveActorEmployee = async (req) => {
+    return employeeRepository.findByUserId(req.user.id, req.tenantId)
+}
+
 const getAll = asyncHandler(async (req, res) => {
-    const { companyId } = req.user
+    const companyId = req.tenantId
     const { employeeId, type, status } = req.query
+    let authorizedEmployeeId = employeeId
+
+    if (['employee', 'manager'].includes(req.user.role)) {
+        const actor = await resolveActorEmployee(req)
+        if (!actor) return res.status(403).json({ ok: false, error: 'Perfil de empleado no encontrado.' })
+        authorizedEmployeeId = actor.id
+    }
+
+    if (!companyId) return res.status(400).json({ ok: false, error: 'Debe seleccionar un tenant.' })
     const certificates = await certificateService.getCertificates(companyId, {
-        employeeId,
+        employeeId: authorizedEmployeeId,
         type,
         status,
     })
@@ -20,9 +34,13 @@ const getAll = asyncHandler(async (req, res) => {
 })
 
 const getById = asyncHandler(async (req, res) => {
+    const actor = ['employee', 'manager'].includes(req.user.role)
+        ? await resolveActorEmployee(req)
+        : null
     const certificate = await certificateService.getCertificateById(
-        req.user.companyId,
-        req.params.id
+        req.tenantId,
+        req.params.id,
+        { requesterRole: req.user.role, requesterEmployeeId: actor?.id ?? null }
     )
     res.json({ ok: true, data: certificate })
 })
@@ -30,21 +48,32 @@ const getById = asyncHandler(async (req, res) => {
 /**
  * POST /certificates
  * Genera el PDF en memoria y lo entrega como archivo descargable.
- * Body: { employeeId, type, templateId? }
+ * Body self-service: { type, templateId? }. RRHH puede indicar employeeId.
  */
 const generate = asyncHandler(async (req, res) => {
-    const { companyId, id: actorUserId, role: actorRole } = req.user
+    const { id: actorUserId, role: actorRole } = req.user
+    const companyId = req.tenantId
     const { employeeId, type, templateId } = req.body
+    let authorizedEmployeeId = employeeId
 
-    if (!employeeId || !type) {
+    if (['employee', 'manager'].includes(actorRole)) {
+        const actor = await resolveActorEmployee(req)
+        if (!actor) return res.status(403).json({ ok: false, error: 'Perfil de empleado no encontrado.' })
+        if (employeeId && employeeId !== actor.id) {
+            return res.status(403).json({ ok: false, error: 'No puede generar certificados para otro empleado.' })
+        }
+        authorizedEmployeeId = actor.id
+    }
+
+    if (!authorizedEmployeeId || !type) {
         return res.status(400).json({
             ok: false,
-            error: 'employeeId y type son requeridos.',
+            error: 'Empleado y type son requeridos.',
         })
     }
 
     const pdfBuffer = await certificateService.generateCertificate(companyId, {
-        employeeId,
+        employeeId: authorizedEmployeeId,
         type,
         templateId,
         actorUserId,
@@ -63,7 +92,7 @@ const generate = asyncHandler(async (req, res) => {
 
 const getTemplates = asyncHandler(async (req, res) => {
     const templates = await certificateService.getTemplates(
-        req.user.companyId,
+        req.tenantId,
         req.query.type
     )
     res.json({ ok: true, data: templates })
@@ -80,7 +109,7 @@ const createTemplate = asyncHandler(async (req, res) => {
     }
 
     const template = await certificateService.createTemplate(
-        req.user.companyId,
+        req.tenantId,
         { type, name, htmlContent }
     )
     res.status(201).json({ ok: true, data: template })
@@ -88,7 +117,7 @@ const createTemplate = asyncHandler(async (req, res) => {
 
 const updateTemplate = asyncHandler(async (req, res) => {
     const updated = await certificateService.updateTemplate(
-        req.user.companyId,
+        req.tenantId,
         req.params.id,
         req.body
     )

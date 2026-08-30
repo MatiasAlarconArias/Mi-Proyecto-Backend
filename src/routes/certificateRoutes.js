@@ -1,10 +1,11 @@
 import { Router } from 'express'
 import certificateController from '../controllers/certificateController.js'
-import { requireAuth, requireRole } from '../middlewares/auth.js'
+import { requireAuth, requireRole, requireTenant } from '../middlewares/auth.js'
 
 const router = Router()
 
 router.use(requireAuth)
+router.use(requireTenant)
 
 // Plantillas — solo admin_rrhh puede gestionarlas
 router.get('/templates',        certificateController.getTemplates)

@@ -1,10 +1,11 @@
 import { Router } from 'express'
 import leaveRequestController from '../controllers/leaveRequestController.js'
-import { requireAuth, requireRole } from '../middlewares/auth.js'
+import { requireAuth, requireRole, requireTenant } from '../middlewares/auth.js'
 
 const router = Router()
 
 router.use(requireAuth)
+router.use(requireTenant)
 
 router.get('/',                     leaveRequestController.getAll)
 router.get('/team-absences',        requireRole('manager', 'admin_rrhh', 'superadmin'), leaveRequestController.teamAbsences)

@@ -47,7 +47,7 @@ const generateCertificate = async (
 
     let template
     if (templateId) {
-        template = await certificateRepository.findTemplateById(templateId)
+        template = await certificateRepository.findTemplateById(templateId, companyId)
         const belongsToCompany = template
             && (template.company_id === null || template.company_id === companyId)
 
@@ -123,9 +123,18 @@ const getCertificates = async (companyId, filters = {}) => {
     return certificateRepository.findAll(companyId, filters)
 }
 
-const getCertificateById = async (companyId, certificateId) => {
+const getCertificateById = async (companyId, certificateId, {
+    requesterRole,
+    requesterEmployeeId,
+} = {}) => {
     const certificate = await certificateRepository.findById(certificateId, companyId)
     if (!certificate) throw new Error(`Certificado no encontrado: ${certificateId}`)
+    if (['employee', 'manager'].includes(requesterRole)
+        && certificate.employee_id !== requesterEmployeeId) {
+        const error = new Error('Certificado no encontrado.')
+        error.statusCode = 404
+        throw error
+    }
     return certificate
 }
 

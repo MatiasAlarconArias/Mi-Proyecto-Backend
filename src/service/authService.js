@@ -6,6 +6,7 @@
 import jwt from 'jsonwebtoken'
 import crypto from 'crypto'
 import userRepository from '../repositories/userRepo.js'
+import companyRepository from '../repositories/companyRepo.js'
 
 const JWT_SECRET  = process.env.JWT_SECRET
 const JWT_EXPIRES = process.env.JWT_EXPIRES ?? '8h'
@@ -89,6 +90,15 @@ const login = async ({ email, password }) => {
     const valid = verifyPassword(password, user.password_hash)
     if (!valid) {
         throw new Error('Credenciales inválidas.')
+    }
+
+    if (user.company_id) {
+        const company = await companyRepository.findById(user.company_id)
+        if (!company || ['suspended', 'cancelled'].includes(company.status)) {
+            const error = new Error('La empresa no tiene acceso habilitado.')
+            error.statusCode = 403
+            throw error
+        }
     }
 
     await userRepository.updateLastLogin(user.id)
