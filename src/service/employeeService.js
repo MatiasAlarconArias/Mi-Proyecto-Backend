@@ -124,6 +124,32 @@ const getMyProfile = async (userId, companyId) => {
 }
 
 /**
+ * CU-EMP-05 — Actualizar el perfil propio del empleado autenticado.
+ * En V1 el autoservicio permite modificar únicamente el teléfono.
+ */
+const updateMyProfile = async (userId, companyId, fields = {}) => {
+    const fieldNames = fields && typeof fields === 'object' && !Array.isArray(fields)
+        ? Object.keys(fields)
+        : []
+    const hasForbiddenFields = fieldNames.some(field => field !== 'telefono')
+
+    if (hasForbiddenFields || !fields || typeof fields !== 'object' || Array.isArray(fields)) {
+        const error = new Error('El empleado solo puede modificar su teléfono.')
+        error.statusCode = 400
+        throw error
+    }
+
+    const employee = await employeeRepository.findByUserId(userId, companyId)
+    if (!employee) throw new Error('Perfil de empleado no encontrado para este usuario.')
+
+    if (fields.telefono === undefined) return employee
+
+    return employeeRepository.update(employee.id, companyId, {
+        telefono: fields.telefono,
+    })
+}
+
+/**
  * CU-RRHH-01 — Obtener todos los empleados de una empresa.
  */
 const getEmployees = async (companyId, filters = {}) => {
@@ -247,6 +273,7 @@ const updateEmployee = async (companyId, employeeId, fields) => {
 export default {
     createEmployee,
     getMyProfile,
+    updateMyProfile,
     getEmployees,
     getEmployeeById,
     deactivateEmployee,

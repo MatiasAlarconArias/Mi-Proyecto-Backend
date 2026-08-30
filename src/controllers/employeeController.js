@@ -19,8 +19,7 @@ const resolveCompanyId = (req) => req.query.companyId ?? req.user.companyId
  * CU-EMP-05 — El empleado autenticado obtiene su propio perfil.
  */
 const getMe = asyncHandler(async (req, res) => {
-    const { id: userId } = req.user
-    const companyId = resolveCompanyId(req)
+    const { id: userId, companyId } = req.user
     const employee = await employeeService.getMyProfile(userId, companyId)
     res.json({ ok: true, data: employee })
 })
@@ -90,10 +89,8 @@ const create = asyncHandler(async (req, res) => {
  * CU-EMP-05 — El empleado actualiza sus datos de perfil (ej: teléfono).
  */
 const updateMe = asyncHandler(async (req, res) => {
-    const { id: userId } = req.user
-    const companyId = resolveCompanyId(req)
-    const employee = await employeeService.getMyProfile(userId, companyId)
-    const updated  = await employeeService.updateEmployee(companyId, employee.id, req.body)
+    const { id: userId, companyId } = req.user
+    const updated = await employeeService.updateMyProfile(userId, companyId, req.body)
     res.json({ ok: true, data: updated })
 })
 
