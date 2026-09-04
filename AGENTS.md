@@ -41,6 +41,8 @@ Montan los endpoints REST y aplican los middlewares de autenticación y rol:
 * **`onboardingRoutes.js`** (`/api/onboarding`): Creación y administración de checklists de ingreso, asignación de procesos de inducción y completado de tareas.
 * **`holidayRoutes.js`** (`/api/holidays`): Consulta y mantenimiento de feriados oficiales en Chile para cálculos de días hábiles.
 * **`approvalLogRoutes.js`** (`/api/audit-log`): Historial y trazabilidad de eventos de aprobación o rechazo.
+* **`superadminCompanyRoutes.js`** (`/api/superadmin/companies`): Importación masiva de empleados por CSV para una empresa (`/:companyId/employees/import`).
+* **`superadminUserRoutes.js`** (`/api/superadmin/users`): Envío de enlaces de activación de cuenta (`/:userId/send-activation-link`).
 
 ---
 
@@ -49,6 +51,7 @@ Valida parámetros de entrada (`req.body`, `req.params`, `req.query`), invoca lo
 * **`authController.js`**: Manejo de login, registro y perfil actual.
 * **`Companycontroller.js`**: Control de ciclo de vida de clientes/empresas.
 * **`employeeController.js`**: Peticiones de ficha de empleado, jefaturas y nómina.
+* **`employeeImportController.js`**: Recepción y procesamiento del archivo CSV de empleados para el superadmin.
 * **`leaveRequestController.js`**: Gestión de solicitudes de ausencia y vacaciones.
 * **`certificateController.js`**: Peticiones de plantillas y generación de certificados.
 * **`onboardingController.js`**: Gestión de procesos y tareas de bienvenida.
