@@ -1,5 +1,5 @@
 -- =============================================================================
--- 008_create_password_tokens.sql
+-- 010_create_password_tokens.sql
 -- Soporte para recuperacion, cambio y activacion de contrasena
 -- =============================================================================
 

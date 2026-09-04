@@ -1,5 +1,5 @@
 -- =============================================================================
--- 009_scope_user_email_by_company.sql
+-- 011_scope_user_email_by_company.sql
 -- Permite reutilizar email en empresas distintas, manteniendo unicidad por tenant
 -- =============================================================================
 

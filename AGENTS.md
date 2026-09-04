@@ -97,6 +97,8 @@ Ejecuta sentencias SQL parametrizadas directas con PostgreSQL:
   * `007_create_onboarding.sql`: Sistema de checklists y tareas de inducción.
   * `008_vacation_v1_chile.sql`: Soporte para cálculo de vacaciones en Chile.
   * `009_remove_deferred_sensitive_employee_data.sql`: Ajustes de privacidad y datos diferidos.
+  * `010_create_password_tokens.sql`: Tokens para activación y recuperación de contraseña.
+  * `011_scope_user_email_by_company.sql`: Unicidad de email por empresa (tenant).
 * **`seeds/`**: Datos de prueba y arranque:
   * `002_create_companies_seed.sql`: Empresas de prueba.
   * `003_seed_users_employees.sql`: Superadmin inicial, administradores de RRHH, jefaturas y empleados.
