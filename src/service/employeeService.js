@@ -699,5 +699,20 @@ const importEmployeesFromCsv = async (companyId, fileBuffer) => {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Exports
+// ---------------------------------------------------------------------------
+
+export default {
+    createEmployee,
+    getMyProfile,
+    updateMyProfile,
+    getEmployees,
+    getEmployeeById,
+    deactivateEmployee,
+    reassignManager,
+    getSubordinates,
+    getDirectReports,
+    updateEmployee,
     importEmployeesFromCsv,
 }
