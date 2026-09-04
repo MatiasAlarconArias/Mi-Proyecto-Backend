@@ -1,9 +1,9 @@
 import crypto from 'crypto'
 
 const getTokenSecret = () => {
-    const secret = process.env.AUTH_TOKEN_SECRET
+    const secret = process.env.AUTH_TOKEN_SECRET || process.env.JWT_SECRET
     if (!secret) {
-        throw new Error('AUTH_TOKEN_SECRET no esta configurado.')
+        throw new Error('AUTH_TOKEN_SECRET ni JWT_SECRET estan configurados.')
     }
     return secret
 }
