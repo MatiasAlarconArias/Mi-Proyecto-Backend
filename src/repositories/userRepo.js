@@ -89,7 +89,10 @@ const updatePassword = async ({ userId, passwordHash, client = pool }) => {
  */
 const updateLastLogin = async (id) => {
     await pool.query(
-        `UPDATE users SET last_login_at = NOW() WHERE id = $1`,
+        `UPDATE users
+         SET last_login_at = NOW(),
+             password_set_at = COALESCE(password_set_at, NOW())
+         WHERE id = $1`,
         [id]
     )
 }

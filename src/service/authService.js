@@ -108,7 +108,7 @@ const login = async ({ email, password }) => {
         throw new Error('Credenciales invalidas.')
     }
 
-    if (user.must_change_password || !user.password_set_at) {
+    if (Boolean(user.must_change_password)) {
         throw new Error('Debes definir tu contrasena antes de ingresar.')
     }
 
