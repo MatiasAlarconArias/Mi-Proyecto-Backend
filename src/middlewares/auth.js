@@ -59,6 +59,33 @@ export const requireAuth = async (req, res, next) => {
     }
 }
 
+export const optionalAuth = (req, res, next) => {
+    const header = req.headers['authorization']
+
+    if (!header) {
+        return next()
+    }
+
+    if (!header.startsWith('Bearer ')) {
+        return res.status(401).json({ ok: false, error: 'Token invalido o expirado.' })
+    }
+
+    const token = header.slice(7)
+
+    try {
+        const payload = jwt.verify(token, JWT_SECRET)
+        req.user = {
+            id:        payload.sub,
+            companyId: payload.companyId ?? null,
+            role:      payload.role,
+            email:     payload.email,
+        }
+        next()
+    } catch (err) {
+        return res.status(401).json({ ok: false, error: 'Token invalido o expirado.' })
+    }
+}
+
 /**
  * Verifica que el usuario tenga al menos uno de los roles indicados.
  * Debe usarse después de requireAuth.

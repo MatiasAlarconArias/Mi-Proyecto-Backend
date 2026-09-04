@@ -16,12 +16,29 @@ const findByEmail = async (email) => {
     return rows[0] ?? null
 }
 
+const findByEmails = async (emails, companyId) => {
+    if (!emails.length) return []
+
+    const params = [emails]
+    const companyCondition = companyId ? 'AND company_id = $2' : ''
+    if (companyId) params.push(companyId)
+
+    const { rows } = await pool.query(
+        `SELECT id, company_id, LOWER(email) AS email, role, is_active
+         FROM users
+         WHERE LOWER(email) = ANY($1::text[]) ${companyCondition}`,
+        params
+    )
+    return rows
+}
+
 /**
  * Busca un usuario por ID.
  */
 const findById = async (id) => {
     const { rows } = await pool.query(
-        `SELECT id, company_id, email, role, is_active, last_login_at, created_at
+        `SELECT id, company_id, email, role, is_active, must_change_password,
+                password_set_at, last_login_at, created_at
          FROM users WHERE id = $1`,
         [id]
     )
@@ -31,14 +48,40 @@ const findById = async (id) => {
 /**
  * Crea un usuario nuevo.
  */
-const create = async ({ companyId, email, passwordHash, role }) => {
+const create = async ({
+    companyId,
+    email,
+    passwordHash,
+    role,
+    mustChangePassword = false,
+    passwordSetAt = new Date(),
+}) => {
     const { rows } = await pool.query(
-        `INSERT INTO users (company_id, email, password_hash, role)
-         VALUES ($1, $2, $3, $4)
-         RETURNING id, company_id, email, role, is_active, created_at`,
-        [companyId, email, passwordHash, role]
+        `INSERT INTO users (
+            company_id, email, password_hash, role,
+            must_change_password, password_set_at
+         )
+         VALUES ($1, LOWER($2), $3, $4, $5, $6)
+         RETURNING id, company_id, email, role, is_active,
+                   must_change_password, password_set_at, created_at`,
+        [companyId, email, passwordHash, role, mustChangePassword, passwordSetAt]
     )
     return rows[0]
+}
+
+const updatePassword = async ({ userId, passwordHash, client = pool }) => {
+    const { rows } = await client.query(
+        `UPDATE users
+         SET password_hash = $2,
+             must_change_password = FALSE,
+             password_set_at = NOW()
+         WHERE id = $1
+         RETURNING id, company_id, email, role, is_active,
+                   must_change_password, password_set_at`,
+        [userId, passwordHash]
+    )
+
+    return rows[0] ?? null
 }
 
 /**
@@ -92,8 +135,10 @@ const findByCompany = async (companyId) => {
 
 export default {
     findByEmail,
+    findByEmails,
     findById,
     create,
+    updatePassword,
     updateLastLogin,
     deactivate,
     remove,

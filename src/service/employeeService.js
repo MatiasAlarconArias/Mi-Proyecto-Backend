@@ -6,7 +6,10 @@
 import employeeRepository from '../repositories/employeeRepo.js'
 import companyRepository  from '../repositories/companyRepo.js'
 import authService        from './authService.js'
+import emailService       from './emailService.js'
+import passwordTokenService from './passwordTokenService.js'
 import userRepository     from '../repositories/userRepo.js'
+import crypto             from 'crypto'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -15,13 +18,218 @@ import userRepository     from '../repositories/userRepo.js'
 /**
  * Normaliza y valida el formato de RUT chileno.
  */
-const normalizeRut = (rut) => {
+const normalizeRutFormat = (rut) => {
     const clean = rut.replace(/\./g, '').replace(/\s/g, '').toUpperCase()
     if (!/^\d{7,8}-?[\dK]$/.test(clean)) {
         throw new Error(`RUT inválido: ${rut}`)
     }
     return clean.includes('-') ? clean : `${clean.slice(0, -1)}-${clean.slice(-1)}`
 }
+
+const normalizeRut = (rut) => {
+    const normalized = normalizeRutFormat(String(rut ?? ''))
+    const [body, verifier] = normalized.split('-')
+    let multiplier = 2
+    let sum = 0
+
+    for (let index = body.length - 1; index >= 0; index--) {
+        sum += Number(body[index]) * multiplier
+        multiplier = multiplier === 7 ? 2 : multiplier + 1
+    }
+
+    const remainder = 11 - (sum % 11)
+    const expected = remainder === 11 ? '0' : remainder === 10 ? 'K' : String(remainder)
+    if (expected !== verifier) {
+        throw new Error(`RUT invalido: ${rut}`)
+    }
+
+    return normalized
+}
+
+const CSV_ALLOWED_COLUMNS = [
+    'rut',
+    'nombre',
+    'apellido',
+    'email',
+    'cargo',
+    'departamento',
+    'fecha_ingreso',
+    'manager_rut',
+    'estado',
+]
+
+const CSV_REQUIRED_COLUMNS = [
+    'rut',
+    'nombre',
+    'apellido',
+    'email',
+    'cargo',
+    'fecha_ingreso',
+]
+
+const STATUS_MAP = {
+    activo:   'active',
+    inactivo: 'inactive',
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+const DATE_CL_RE = /^\d{2}-\d{2}-\d{4}$/
+
+const addImportError = (errors, row, field, message) => {
+    errors.push({ row, field, message })
+}
+
+const getFirstLine = (text) => {
+    const end = text.search(/\r?\n/)
+    return end === -1 ? text : text.slice(0, end)
+}
+
+const detectCsvDelimiter = (text) => {
+    const firstLine = getFirstLine(text)
+    const semicolonCount = (firstLine.match(/;/g) ?? []).length
+    const commaCount = (firstLine.match(/,/g) ?? []).length
+
+    if (semicolonCount > commaCount) return ';'
+    return ','
+}
+
+const parseCsv = (text, delimiter = ',') => {
+    const rows = []
+    let row = []
+    let value = ''
+    let inQuotes = false
+
+    for (let index = 0; index < text.length; index++) {
+        const char = text[index]
+        const next = text[index + 1]
+
+        if (char === '"') {
+            if (inQuotes && next === '"') {
+                value += '"'
+                index++
+            } else {
+                inQuotes = !inQuotes
+            }
+            continue
+        }
+
+        if (char === delimiter && !inQuotes) {
+            row.push(value.trim())
+            value = ''
+            continue
+        }
+
+        if ((char === '\n' || char === '\r') && !inQuotes) {
+            if (char === '\r' && next === '\n') index++
+            row.push(value.trim())
+            rows.push(row)
+            row = []
+            value = ''
+            continue
+        }
+
+        value += char
+    }
+
+    if (value.length || row.length) {
+        row.push(value.trim())
+        rows.push(row)
+    }
+
+    return rows.filter(columns => columns.some(column => column.trim() !== ''))
+}
+
+const parseEmployeesCsv = (buffer) => {
+    const errors = []
+    const text = buffer.toString('utf8').replace(/^\uFEFF/, '')
+    const delimiter = detectCsvDelimiter(text)
+    const rows = parseCsv(text, delimiter)
+
+    if (rows.length === 0) {
+        addImportError(errors, 1, 'csv', 'CSV vacio')
+        return { records: [], errors }
+    }
+
+    const headers = rows[0].map(header => header.trim().toLowerCase())
+    const headerSet = new Set(headers)
+
+    for (const header of headers) {
+        if (header === 'rol') {
+            addImportError(errors, 1, 'rol', 'Columna no permitida: rol. Todos los usuarios importados se crean como empleado.')
+            continue
+        }
+
+        if (!CSV_ALLOWED_COLUMNS.includes(header)) {
+            addImportError(errors, 1, header || 'columna', `Columna no permitida: ${header}`)
+        }
+    }
+
+    for (const required of CSV_REQUIRED_COLUMNS) {
+        if (!headerSet.has(required)) {
+            addImportError(errors, 1, required, `Columna obligatoria faltante: ${required}`)
+        }
+    }
+
+    headers.forEach((header, index) => {
+        if (headers.indexOf(header) !== index) {
+            addImportError(errors, 1, header, `Columna duplicada: ${header}`)
+        }
+    })
+
+    if (errors.length) return { records: [], errors }
+
+    const dataRows = rows.slice(1)
+    if (dataRows.length === 0) {
+        addImportError(errors, 1, 'csv', 'CSV sin filas de empleados')
+        return { records: [], errors }
+    }
+
+    const records = dataRows.map((columns, index) => {
+        const rowNumber = index + 2
+        const record = { row: rowNumber }
+
+        headers.forEach((header, columnIndex) => {
+            record[header] = columns[columnIndex]?.trim() ?? ''
+        })
+
+        if (columns.length > headers.length && columns.slice(headers.length).some(column => column.trim())) {
+            addImportError(errors, rowNumber, 'csv', 'La fila tiene mas columnas que el encabezado')
+        }
+
+        return record
+    })
+
+    return { records, errors }
+}
+
+const validateDate = (value) => {
+    if (!DATE_RE.test(value)) return false
+    const date = new Date(`${value}T00:00:00Z`)
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+
+const normalizeImportDate = (value) => {
+    if (DATE_RE.test(value)) {
+        if (!validateDate(value)) return null
+        return value
+    }
+
+    if (DATE_CL_RE.test(value)) {
+        const [day, month, year] = value.split('-')
+        const normalized = `${year}-${month}-${day}`
+        if (!validateDate(normalized)) return null
+        return normalized
+    }
+
+    return null
+}
+
+const toImportValidationResponse = (errors) => ({
+    success: false,
+    message: 'El archivo contiene errores de validación',
+    errors,
+})
 
 // ---------------------------------------------------------------------------
 // Casos de uso
@@ -74,14 +282,22 @@ const createEmployee = async (companyId, {
 
     // 5. Crear usuario de acceso si se indica
     let userId = null
-    if (createUser && email && password) {
+    let activationUser = null
+    if (createUser && email) {
+        const rawPassword = password || crypto.randomBytes(24).toString('hex')
         const { user } = await authService.register({
             companyId,
             email,
-            password,
+            password: rawPassword,
             role: ['employee', 'manager', 'admin_rrhh'].includes(role) ? role : 'employee',
+            mustChangePassword: !password,
+            passwordSetAt: password ? new Date() : null,
         })
         userId = user.id
+
+        if (!password) {
+            activationUser = user
+        }
     }
 
     const informedVacationBalance = vacationBalance ?? vacation_balance
@@ -119,6 +335,19 @@ const createEmployee = async (companyId, {
         vacationBalanceCutoffDate: cutoffDate,
         vacationLastAccrualDate: lastAccrualDate,
     })
+
+    if (activationUser) {
+        const token = await passwordTokenService.createActivationLinkToken({
+            userId: activationUser.id,
+            companyId,
+        })
+
+        await emailService.sendActivationLinkEmail({
+            to: activationUser.email,
+            name: `${nombre} ${apellido}`.trim(),
+            token,
+        })
+    }
 
     return employee
 }
@@ -280,19 +509,195 @@ const updateEmployee = async (companyId, employeeId, fields) => {
     return updated ?? employee
 }
 
-// ---------------------------------------------------------------------------
-// Exports
-// ---------------------------------------------------------------------------
 
-export default {
-    createEmployee,
-    getMyProfile,
-    updateMyProfile,
-    getEmployees,
-    getEmployeeById,
-    deactivateEmployee,
-    reassignManager,
-    getSubordinates,
-    getDirectReports,
-    updateEmployee,
+const importEmployeesFromCsv = async (companyId, fileBuffer) => {
+    const { records, errors } = parseEmployeesCsv(fileBuffer)
+    if (errors.length) return toImportValidationResponse(errors)
+
+    const normalizedRows = []
+    const seenRuts = new Map()
+    const seenEmails = new Map()
+
+    for (const record of records) {
+        const rowErrorsBefore = errors.length
+
+        for (const field of ['rut', 'nombre', 'apellido', 'email', 'cargo', 'fecha_ingreso']) {
+            if (!record[field]) {
+                addImportError(errors, record.row, field, 'Campo obligatorio')
+            }
+        }
+
+        let rut = ''
+        if (record.rut) {
+            try {
+                rut = normalizeRut(record.rut)
+            } catch {
+                addImportError(errors, record.row, 'rut', 'RUT invalido')
+            }
+        }
+
+        let managerRut = ''
+        if (record.manager_rut) {
+            try {
+                managerRut = normalizeRut(record.manager_rut)
+            } catch {
+                addImportError(errors, record.row, 'manager_rut', 'RUT de manager invalido')
+            }
+        }
+
+        const email = record.email?.toLowerCase()
+        if (record.email && !EMAIL_RE.test(email)) {
+            addImportError(errors, record.row, 'email', 'Email invalido')
+        }
+
+        const status = record.estado ? STATUS_MAP[record.estado] : 'active'
+        if (record.estado && !status) {
+            addImportError(errors, record.row, 'estado', 'Estado no permitido')
+        }
+
+        const fechaIngreso = record.fecha_ingreso ? normalizeImportDate(record.fecha_ingreso) : null
+        if (record.fecha_ingreso && !fechaIngreso) {
+            addImportError(errors, record.row, 'fecha_ingreso', 'Fecha de ingreso invalida')
+        }
+
+        if (rut && managerRut && rut === managerRut) {
+            addImportError(errors, record.row, 'manager_rut', 'Un empleado no puede ser su propio manager')
+        }
+
+        if (rut) {
+            if (seenRuts.has(rut)) {
+                addImportError(errors, record.row, 'rut', 'RUT duplicado dentro del archivo')
+            } else {
+                seenRuts.set(rut, record.row)
+            }
+        }
+
+        if (email) {
+            if (seenEmails.has(email)) {
+                addImportError(errors, record.row, 'email', 'Email duplicado dentro del archivo')
+            } else {
+                seenEmails.set(email, record.row)
+            }
+        }
+
+        if (errors.length === rowErrorsBefore) {
+            normalizedRows.push({
+                row: record.row,
+                rut,
+                nombre: record.nombre.trim(),
+                apellido: record.apellido.trim(),
+                email,
+                cargo: record.cargo.trim(),
+                departamento: record.departamento?.trim() ?? '',
+                fechaIngreso,
+                userRole: 'employee',
+                managerRut,
+                status,
+            })
+        }
+    }
+
+    if (errors.length) return toImportValidationResponse(errors)
+
+    const company = await companyRepository.findById(companyId)
+    if (!company) {
+        throw new Error(`Empresa no encontrada: ${companyId}`)
+    }
+
+    const ruts = normalizedRows.map(row => row.rut)
+    const emails = normalizedRows.map(row => row.email)
+    const managerRuts = [...new Set(normalizedRows.map(row => row.managerRut).filter(Boolean))]
+
+    const [existingByRut, existingByEmail, existingUsersByEmail, existingUsersGlobalByEmail] = await Promise.all([
+        employeeRepository.findByRuts(ruts, companyId),
+        employeeRepository.findByEmails(emails, companyId),
+        userRepository.findByEmails(emails, companyId),
+        userRepository.findByEmails(emails),
+    ])
+
+    const existingRutSet = new Set(existingByRut.map(employee => employee.rut))
+    const existingEmployeeEmailSet = new Set(existingByEmail.map(employee => employee.email))
+    const existingUserEmailSet = new Set(existingUsersByEmail.map(user => user.email))
+    const existingGlobalUserEmailSet = new Set(existingUsersGlobalByEmail.map(user => user.email))
+
+    for (const row of normalizedRows) {
+        if (existingRutSet.has(row.rut)) {
+            addImportError(errors, row.row, 'rut', 'RUT ya existe en la empresa')
+        }
+        if (existingEmployeeEmailSet.has(row.email) || existingUserEmailSet.has(row.email)) {
+            addImportError(errors, row.row, 'email', 'Email ya existe en la empresa')
+        } else if (existingGlobalUserEmailSet.has(row.email)) {
+            addImportError(errors, row.row, 'email', 'Email ya existe como usuario')
+        }
+    }
+
+    const csvRutSet = new Set(ruts)
+    const externalManagerRuts = managerRuts.filter(rut => !csvRutSet.has(rut))
+    const existingManagers = await employeeRepository.findByRuts(externalManagerRuts, companyId)
+    const existingManagerByRut = new Map(existingManagers.map(manager => [manager.rut, manager.id]))
+
+    for (const row of normalizedRows) {
+        if (row.managerRut && !csvRutSet.has(row.managerRut) && !existingManagerByRut.has(row.managerRut)) {
+            addImportError(errors, row.row, 'manager_rut', 'manager_rut no existe en la empresa ni en el archivo')
+        }
+        row.managerId = existingManagerByRut.get(row.managerRut) ?? null
+    }
+
+    const activeRows = normalizedRows.filter(row => row.status === 'active').length
+    const capacity = await companyRepository.hasCapacity(companyId)
+    if (!capacity || Number(capacity.empleados_activos) + activeRows > Number(capacity.max_empleados)) {
+        addImportError(errors, 1, 'csv', 'La importacion supera el limite de empleados del plan')
+    }
+
+    if (errors.length) return toImportValidationResponse(errors)
+
+    const rowsToCreate = await Promise.all(normalizedRows.map(async row => ({
+        ...row,
+        passwordHash: await authService.hashPassword(crypto.randomBytes(24).toString('hex')),
+    })))
+
+    const result = await employeeRepository.bulkCreateWithUsers(companyId, rowsToCreate)
+    const rowByEmail = new Map(normalizedRows.map(row => [row.email, row]))
+    const activationEmailErrors = []
+
+    for (const user of result.users) {
+        const sourceRow = rowByEmail.get(user.email)
+
+        try {
+            const token = await passwordTokenService.createActivationLinkToken({
+                userId: user.id,
+                companyId: user.company_id,
+            })
+
+            await emailService.sendActivationLinkEmail({
+                to: user.email,
+                name: sourceRow ? `${sourceRow.nombre} ${sourceRow.apellido}`.trim() : '',
+                token,
+            })
+        } catch (error) {
+            activationEmailErrors.push({
+                email: user.email,
+                message: error.message,
+            })
+        }
+    }
+
+    console.log(`[IMPORT] company=${companyId} employees=${result.createdEmployees} users=${result.createdUsers}`)
+
+    return {
+        success: true,
+        message: activationEmailErrors.length === 0
+            ? 'Empleados importados correctamente'
+            : 'Empleados importados, pero algunos correos de activacion no se pudieron enviar',
+        summary: {
+            totalRows: normalizedRows.length,
+            createdEmployees: result.createdEmployees,
+            createdUsers: result.createdUsers,
+            skippedRows: 0,
+            activationEmailErrors,
+        },
+    }
+}
+
+    importEmployeesFromCsv,
 }
