@@ -1,3 +1,4 @@
+import { HttpError } from '../utils/httpError.js'
 // =============================================================================
 // services/employeeService.js
 // Lógica de negocio para gestión de empleados y organigrama
@@ -21,7 +22,7 @@ import crypto             from 'crypto'
 const normalizeRutFormat = (rut) => {
     const clean = rut.replace(/\./g, '').replace(/\s/g, '').toUpperCase()
     if (!/^\d{7,8}-?[\dK]$/.test(clean)) {
-        throw new Error(`RUT inválido: ${rut}`)
+        throw new HttpError(400, `RUT inválido: ${rut}`)
     }
     return clean.includes('-') ? clean : `${clean.slice(0, -1)}-${clean.slice(-1)}`
 }
@@ -40,7 +41,7 @@ const normalizeRut = (rut) => {
     const remainder = 11 - (sum % 11)
     const expected = remainder === 11 ? '0' : remainder === 10 ? 'K' : String(remainder)
     if (expected !== verifier) {
-        throw new Error(`RUT invalido: ${rut}`)
+        throw new HttpError(400, `RUT invalido: ${rut}`)
     }
 
     return normalized
@@ -253,9 +254,7 @@ const createEmployee = async (companyId, {
         : ['employee', 'manager']
 
     if (!assignableRoles.includes(role)) {
-        const error = new Error(`No tiene permiso para asignar el rol: ${role}`)
-        error.statusCode = 403
-        throw error
+        throw new HttpError(403, `No tiene permiso para asignar el rol: ${role}`)
     }
     // 1. Validar RUT
     const rutNormalizado = normalizeRut(rut)
@@ -263,20 +262,20 @@ const createEmployee = async (companyId, {
     // 2. RUT único dentro de la empresa
     const existe = await employeeRepository.findByRut(rutNormalizado, companyId)
     if (existe) {
-        throw new Error(`Ya existe un empleado con el RUT ${rutNormalizado} en esta empresa.`)
+        throw new HttpError(409, `Ya existe un empleado con el RUT ${rutNormalizado} en esta empresa.`)
     }
 
     // 3. Verificar capacidad del plan
     const capacity = await companyRepository.hasCapacity(companyId)
     if (!capacity || !capacity.tiene_capacidad) {
-        throw new Error('La empresa alcanzó el límite de empleados según su plan.')
+        throw new HttpError(409, 'La empresa alcanzó el límite de empleados según su plan.')
     }
 
     // 4. Validar que el manager exista y pertenezca a la empresa
     if (managerId) {
         const manager = await employeeRepository.findById(managerId, companyId)
         if (!manager) {
-            throw new Error(`Manager no encontrado: ${managerId}`)
+            throw new HttpError(404, 'Manager no encontrado.')
         }
     }
 
@@ -306,11 +305,11 @@ const createEmployee = async (companyId, {
     const isExcelImport = imported || isImported || source === 'excel' || Boolean(informedCutoffDate)
 
     if (isExcelImport && (informedVacationBalance === undefined || informedVacationBalance === '')) {
-        throw new Error('La importacion Excel debe incluir vacation_balance.')
+        throw new HttpError(400, 'La importacion Excel debe incluir vacation_balance.')
     }
 
     if (isExcelImport && (informedCutoffDate === undefined || informedCutoffDate === '')) {
-        throw new Error('La importacion Excel debe incluir vacation_balance_cutoff_date.')
+        throw new HttpError(400, 'La importacion Excel debe incluir vacation_balance_cutoff_date.')
     }
 
     const initialVacationBalance = isExcelImport ? (informedVacationBalance ?? 0) : 0
@@ -357,7 +356,7 @@ const createEmployee = async (companyId, {
  */
 const getMyProfile = async (userId, companyId) => {
     const employee = await employeeRepository.findByUserId(userId, companyId)
-    if (!employee) throw new Error('Perfil de empleado no encontrado para este usuario.')
+    if (!employee) throw new HttpError(404, 'Perfil de empleado no encontrado para este usuario.')
     return employee
 }
 
@@ -372,13 +371,11 @@ const updateMyProfile = async (userId, companyId, fields = {}) => {
     const hasForbiddenFields = fieldNames.some(field => field !== 'telefono')
 
     if (hasForbiddenFields || !fields || typeof fields !== 'object' || Array.isArray(fields)) {
-        const error = new Error('El empleado solo puede modificar su teléfono.')
-        error.statusCode = 400
-        throw error
+        throw new HttpError(400, 'El empleado solo puede modificar su teléfono.')
     }
 
     const employee = await employeeRepository.findByUserId(userId, companyId)
-    if (!employee) throw new Error('Perfil de empleado no encontrado para este usuario.')
+    if (!employee) throw new HttpError(404, 'Perfil de empleado no encontrado para este usuario.')
 
     if (fields.telefono === undefined) return employee
 
@@ -400,7 +397,7 @@ const getEmployees = async (companyId, filters = {}) => {
 const getEmployeeById = async (companyId, employeeId) => {
     const employee = await employeeRepository.findById(employeeId, companyId)
     if (!employee) {
-        throw new Error(`Empleado no encontrado: ${employeeId}`)
+        throw new HttpError(404, 'Empleado no encontrado.')
     }
     return employee
 }
@@ -412,10 +409,10 @@ const getEmployeeById = async (companyId, employeeId) => {
 const deactivateEmployee = async (companyId, employeeId) => {
     const employee = await employeeRepository.findById(employeeId, companyId)
     if (!employee) {
-        throw new Error(`Empleado no encontrado: ${employeeId}`)
+        throw new HttpError(404, 'Empleado no encontrado.')
     }
     if (employee.status === 'inactive') {
-        throw new Error('El empleado ya está inactivo.')
+        throw new HttpError(409, 'El empleado ya está inactivo.')
     }
 
     // Desactivar también el usuario del portal
@@ -432,20 +429,20 @@ const deactivateEmployee = async (companyId, employeeId) => {
  */
 const reassignManager = async (companyId, employeeId, newManagerId) => {
     if (employeeId === newManagerId) {
-        throw new Error('Un empleado no puede ser su propio manager.')
+        throw new HttpError(400, 'Un empleado no puede ser su propio manager.')
     }
 
     const employee  = await employeeRepository.findById(employeeId, companyId)
-    if (!employee) throw new Error(`Empleado no encontrado: ${employeeId}`)
+    if (!employee) throw new HttpError(404, 'Empleado no encontrado.')
 
     if (newManagerId) {
         const manager = await employeeRepository.findById(newManagerId, companyId)
-        if (!manager) throw new Error(`Manager no encontrado: ${newManagerId}`)
+        if (!manager) throw new HttpError(404, 'Manager no encontrado.')
 
         // Detectar ciclo: si el nuevo manager es subordinado del empleado
         const isCycle = await employeeRepository.isSubordinate(newManagerId, employeeId, companyId)
         if (isCycle) {
-            throw new Error('Asignación inválida: generaría un ciclo en el organigrama.')
+            throw new HttpError(400, 'Asignación inválida: generaría un ciclo en el organigrama.')
         }
     }
 
@@ -457,7 +454,7 @@ const reassignManager = async (companyId, employeeId, newManagerId) => {
  */
 const getSubordinates = async (companyId, managerId) => {
     const manager = await employeeRepository.findById(managerId, companyId)
-    if (!manager) throw new Error(`Manager no encontrado: ${managerId}`)
+    if (!manager) throw new HttpError(404, 'Manager no encontrado.')
     return employeeRepository.findSubordinates(managerId, companyId)
 }
 
@@ -474,7 +471,7 @@ const getDirectReports = async (companyId, managerId) => {
  */
 const updateEmployee = async (companyId, employeeId, fields) => {
     const employee = await employeeRepository.findById(employeeId, companyId)
-    if (!employee) throw new Error(`Empleado no encontrado: ${employeeId}`)
+    if (!employee) throw new HttpError(404, 'Empleado no encontrado.')
 
     const requestedManagerId = fields.managerId !== undefined
         ? (fields.managerId || null)
@@ -601,7 +598,7 @@ const importEmployeesFromCsv = async (companyId, fileBuffer) => {
 
     const company = await companyRepository.findById(companyId)
     if (!company) {
-        throw new Error(`Empresa no encontrada: ${companyId}`)
+        throw new HttpError(404, 'Empresa no encontrada.')
     }
 
     const ruts = normalizedRows.map(row => row.rut)
@@ -675,9 +672,10 @@ const importEmployeesFromCsv = async (companyId, fileBuffer) => {
                 token,
             })
         } catch (error) {
+            console.error('[IMPORT] Error de activacion', error)
             activationEmailErrors.push({
                 email: user.email,
-                message: error.message,
+                message: 'No se pudo enviar el correo de activacion.',
             })
         }
     }

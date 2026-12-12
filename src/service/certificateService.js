@@ -1,3 +1,4 @@
+import { HttpError } from '../utils/httpError.js'
 // =============================================================================
 // services/certificateService.js
 // Lógica de negocio para generación de certificados (CU-EMP-04, CU-SIS-03)
@@ -34,16 +35,16 @@ const generateCertificate = async (
     { employeeId, type, templateId, actorUserId = null, actorRole }
 ) => {
     if (!VALID_TYPES.includes(type)) {
-        throw new Error(`Tipo de certificado inválido: ${type}`)
+        throw new HttpError(400, `Tipo de certificado inválido: ${type}`)
     }
 
     const employee = await employeeRepository.findById(employeeId, companyId)
     if (!employee || employee.status !== 'active') {
-        throw new Error('Empleado no encontrado o inactivo.')
+        throw new HttpError(404, 'Empleado no encontrado o inactivo.')
     }
 
     const company = await companyRepository.findById(companyId)
-    if (!company) throw new Error('Empresa no encontrada.')
+    if (!company) throw new HttpError(404, 'Empresa no encontrada.')
 
     let template
     if (templateId) {
@@ -52,12 +53,12 @@ const generateCertificate = async (
             && (template.company_id === null || template.company_id === companyId)
 
         if (!belongsToCompany || !template.is_active || template.type !== type) {
-            throw new Error(`Plantilla no encontrada o no disponible: ${templateId}`)
+            throw new HttpError(404, 'Plantilla no encontrada o no disponible.')
         }
     } else {
         const templates = await certificateRepository.findTemplates(companyId, type)
         template = templates.find(candidate => candidate.company_id === companyId) ?? templates[0]
-        if (!template) throw new Error(`No hay plantilla activa para el tipo: ${type}`)
+        if (!template) throw new HttpError(404, 'No hay plantilla activa para el tipo.')
     }
 
     const templateData = {
@@ -107,8 +108,6 @@ const generateCertificate = async (
         }
 
         return Buffer.from(pdf)
-    } catch (err) {
-        throw new Error(`Error generando el certificado: ${err.message}`)
     } finally {
         if (browser) {
             await browser.close().catch(closeError => {
@@ -128,12 +127,10 @@ const getCertificateById = async (companyId, certificateId, {
     requesterEmployeeId,
 } = {}) => {
     const certificate = await certificateRepository.findById(certificateId, companyId)
-    if (!certificate) throw new Error(`Certificado no encontrado: ${certificateId}`)
+    if (!certificate) throw new HttpError(404, 'Certificado no encontrado.')
     if (['employee', 'manager'].includes(requesterRole)
         && certificate.employee_id !== requesterEmployeeId) {
-        const error = new Error('Certificado no encontrado.')
-        error.statusCode = 404
-        throw error
+        throw new HttpError(404, 'Certificado no encontrado.')
     }
     return certificate
 }
@@ -144,14 +141,14 @@ const getTemplates = async (companyId, type) => {
 
 const createTemplate = async (companyId, { type, name, htmlContent }) => {
     if (!type || !name || !htmlContent) {
-        throw new Error('type, name y htmlContent son requeridos.')
+        throw new HttpError(400, 'type, name y htmlContent son requeridos.')
     }
     return certificateRepository.createTemplate({ companyId, type, name, htmlContent })
 }
 
 const updateTemplate = async (companyId, templateId, fields) => {
     const updated = await certificateRepository.updateTemplate(templateId, companyId, fields)
-    if (!updated) throw new Error(`Plantilla no encontrada: ${templateId}`)
+    if (!updated) throw new HttpError(404, 'Plantilla no encontrada.')
     return updated
 }
 

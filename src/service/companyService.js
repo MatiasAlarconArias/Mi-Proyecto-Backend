@@ -1,3 +1,4 @@
+import { HttpError } from '../utils/httpError.js'
 // =============================================================================
 // services/companyService.js
 // Lógica de negocio para la gestión de tenants
@@ -21,7 +22,7 @@ const normalizeRut = (rut) => {
 
     // Validar formato básico con o sin guión
     if (!/^\d{7,8}-?[\dK]$/.test(clean)) {
-        throw new Error(`RUT inválido: ${rut}`);
+        throw new HttpError(400, `RUT inválido: ${rut}`);
     }
 
     // Asegurar que tenga guión
@@ -58,13 +59,13 @@ const registerCompany = async ({ rut, razonSocial, nombreFantasia, emailAdmin, t
     // 2. Verificar que el RUT no esté registrado
     const existe = await companyRepository.findByRut(rutNormalizado);
     if (existe) {
-        throw new Error(`Ya existe una empresa registrada con el RUT ${rutNormalizado}`);
+        throw new HttpError(409, `Ya existe una empresa registrada con el RUT ${rutNormalizado}`);
     }
 
     // 3. Resolver max_empleados según el plan
     const maxEmpleados = MAX_EMPLEADOS_POR_PLAN[plan];
     if (!maxEmpleados) {
-        throw new Error(`Plan inválido: ${plan}. Opciones válidas: small, medium, large`);
+        throw new HttpError(400, `Plan inválido: ${plan}. Opciones válidas: small, medium, large`);
     }
 
     // 4. Calcular fin del período de trial
@@ -93,21 +94,21 @@ const registerCompany = async ({ rut, razonSocial, nombreFantasia, emailAdmin, t
 const updateCompany = async (companyId, { rut, razonSocial, nombreFantasia, emailAdmin, telefono }) => {
     const company = await companyRepository.findById(companyId);
     if (!company) {
-        throw new Error(`Empresa no encontrada: ${companyId}`);
+        throw new HttpError(404, 'Empresa no encontrada.');
     }
 
     const rutNormalizado = normalizeRut(rut);
     const existingRut = await companyRepository.findByRut(rutNormalizado);
     if (existingRut && existingRut.id !== companyId) {
-        throw new Error(`Ya existe una empresa registrada con el RUT ${rutNormalizado}`);
+        throw new HttpError(409, `Ya existe una empresa registrada con el RUT ${rutNormalizado}`);
     }
 
     if (!razonSocial || razonSocial.trim().length === 0) {
-        throw new Error('El campo razonSocial es requerido.');
+        throw new HttpError(400, 'El campo razonSocial es requerido.');
     }
 
     if (!emailAdmin || emailAdmin.trim().length === 0) {
-        throw new Error('El campo emailAdmin es requerido.');
+        throw new HttpError(400, 'El campo emailAdmin es requerido.');
     }
 
     return companyRepository.updateDetails(companyId, {
@@ -127,13 +128,13 @@ const updatePlan = async (companyId, { plan, lemonsqueezyId }) => {
     // 1. Verificar que la empresa exista
     const company = await companyRepository.findById(companyId);
     if (!company) {
-        throw new Error(`Empresa no encontrada: ${companyId}`);
+        throw new HttpError(404, 'Empresa no encontrada.');
     }
 
     // 2. Verificar que el plan sea válido
     const maxEmpleados = MAX_EMPLEADOS_POR_PLAN[plan];
     if (!maxEmpleados) {
-        throw new Error(`Plan inválido: ${plan}`);
+        throw new HttpError(400, `Plan inválido: ${plan}`);
     }
 
     // 3. Actualizar
@@ -152,16 +153,16 @@ const updatePlan = async (companyId, { plan, lemonsqueezyId }) => {
  */
 const suspendCompany = async (companyId, reason) => {
     if (!reason || reason.trim().length === 0) {
-        throw new Error('Debe indicar un motivo de suspensión.');
+        throw new HttpError(400, 'Debe indicar un motivo de suspensión.');
     }
 
     const company = await companyRepository.findById(companyId);
     if (!company) {
-        throw new Error(`Empresa no encontrada: ${companyId}`);
+        throw new HttpError(404, 'Empresa no encontrada.');
     }
 
     if (company.status === 'suspended') {
-        throw new Error('La empresa ya está suspendida.');
+        throw new HttpError(409, 'La empresa ya está suspendida.');
     }
 
     return companyRepository.updateStatus(companyId, {
@@ -176,11 +177,11 @@ const suspendCompany = async (companyId, reason) => {
 const reactivateCompany = async (companyId) => {
     const company = await companyRepository.findById(companyId);
     if (!company) {
-        throw new Error(`Empresa no encontrada: ${companyId}`);
+        throw new HttpError(404, 'Empresa no encontrada.');
     }
 
     if (company.status !== 'suspended') {
-        throw new Error('Solo se pueden reactivar empresas suspendidas.');
+        throw new HttpError(409, 'Solo se pueden reactivar empresas suspendidas.');
     }
 
     return companyRepository.updateStatus(companyId, {
@@ -202,7 +203,7 @@ const getAllCompanies = async () => {
 const getCompaniesByStatus = async (status) => {
     const validStatuses = ['trial', 'active', 'suspended', 'cancelled'];
     if (!validStatuses.includes(status)) {
-        throw new Error(`Status inválido: ${status}`);
+        throw new HttpError(400, `Status inválido: ${status}`);
     }
     return companyRepository.findByStatus(status);
 };
@@ -213,7 +214,7 @@ const getCompaniesByStatus = async (status) => {
 const getCompanyById = async (companyId) => {
     const company = await companyRepository.findById(companyId);
     if (!company) {
-        throw new Error(`Empresa no encontrada: ${companyId}`);
+        throw new HttpError(404, 'Empresa no encontrada.');
     }
     return company;
 };
@@ -225,7 +226,7 @@ const getCompanyById = async (companyId) => {
 const deleteCompany = async (companyId) => {
     const company = await companyRepository.findById(companyId);
     if (!company) {
-        throw new Error(`Empresa no encontrada: ${companyId}`);
+        throw new HttpError(404, 'Empresa no encontrada.');
     }
 
     const client = await pool.connect();
@@ -259,7 +260,7 @@ const deleteCompany = async (companyId) => {
 const checkCapacity = async (companyId) => {
     const result = await companyRepository.hasCapacity(companyId);
     if (!result) {
-        throw new Error(`Empresa no encontrada: ${companyId}`);
+        throw new HttpError(404, 'Empresa no encontrada.');
     }
     return result;
 };

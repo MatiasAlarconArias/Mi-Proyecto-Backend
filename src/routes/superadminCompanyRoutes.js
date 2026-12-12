@@ -1,3 +1,5 @@
+import { HttpError } from '../utils/httpError.js'
+import { validateUUIDs } from '../middlewares/validateUUIDs.js'
 import { Router } from 'express'
 import multer from 'multer'
 import employeeImportController from '../controllers/employeeImportController.js'
@@ -15,7 +17,7 @@ const upload = multer({
             ['text/csv', 'application/vnd.ms-excel'].includes(file.mimetype)
 
         if (!isCsv) {
-            return cb(new Error('Solo se permiten archivos CSV.'))
+            return cb(new HttpError(400, 'Solo se permiten archivos CSV.'))
         }
 
         cb(null, true)
@@ -25,10 +27,11 @@ const upload = multer({
 const uploadCsv = (req, res, next) => {
     upload.single('file')(req, res, (error) => {
         if (error) {
+            const message = error instanceof HttpError ? error.message : 'Archivo CSV no valido.'
             return res.status(400).json({
                 success: false,
-                message: error.message,
-                errors: [{ row: 1, field: 'file', message: error.message }],
+                message,
+                errors: [{ row: 1, field: 'file', message }],
             })
         }
 
@@ -36,11 +39,10 @@ const uploadCsv = (req, res, next) => {
     })
 }
 
-router.use(requireAuth)
-router.use(requireRole('superadmin'))
+const access = [validateUUIDs(), requireAuth, requireRole('superadmin')]
 
 router.post(
-    '/:companyId/employees/import',
+    '/:companyId/employees/import', access,
     uploadCsv,
     employeeImportController.importEmployees
 )

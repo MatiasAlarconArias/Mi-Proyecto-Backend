@@ -1,3 +1,4 @@
+import { HttpError } from '../utils/httpError.js'
 import { pool } from '../config/db.js'
 import {
     generateRawToken,
@@ -114,7 +115,7 @@ export const verifyCodeAndCreateLinkToken = async ({ userId, companyId, purpose,
 
         const tokenRow = rows[0]
         if (!tokenRow || tokenRow.attempts >= MAX_CODE_ATTEMPTS) {
-            throw new Error('Codigo invalido o expirado.')
+            throw new HttpError(400, 'Codigo invalido o expirado.')
         }
 
         if (hashSecret(code) !== tokenRow.code_hash) {
@@ -124,7 +125,7 @@ export const verifyCodeAndCreateLinkToken = async ({ userId, companyId, purpose,
                  WHERE id = $1`,
                 [tokenRow.id]
             )
-            throw new Error('Codigo invalido o expirado.')
+            throw new HttpError(400, 'Codigo invalido o expirado.')
         }
 
         await client.query(

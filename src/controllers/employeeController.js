@@ -1,3 +1,4 @@
+import { HttpError } from '../utils/httpError.js'
 // =============================================================================
 // controllers/employeeController.js
 // Manejo de requests HTTP para gestión de empleados y organigrama
@@ -10,9 +11,7 @@ const asyncHandler = (fn) => (req, res, next) =>
 
 const resolveCompanyId = (req) => {
     if (!req.tenantId) {
-        const error = new Error('Debe seleccionar un tenant válido.')
-        error.statusCode = 400
-        throw error
+        throw new HttpError(400, 'Debe seleccionar un tenant válido.')
     }
     return req.tenantId
 }
@@ -22,9 +21,7 @@ const requireOwnManagerScope = async (req) => {
 
     const manager = await employeeService.getMyProfile(req.user.id, req.user.companyId)
     if (manager.id !== req.params.id) {
-        const error = new Error('No puede consultar el equipo de otro manager.')
-        error.statusCode = 403
-        throw error
+        throw new HttpError(403, 'No puede consultar el equipo de otro manager.')
     }
 }
 

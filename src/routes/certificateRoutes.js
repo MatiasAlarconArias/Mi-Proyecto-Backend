@@ -1,20 +1,22 @@
+import { requireJsonBody } from '../middlewares/requireJsonBody.js'
+import { validateUUIDs } from '../middlewares/validateUUIDs.js'
 import { Router } from 'express'
 import certificateController from '../controllers/certificateController.js'
 import { requireAuth, requireRole, requireTenant } from '../middlewares/auth.js'
 
 const router = Router()
 
-router.use(requireAuth)
-router.use(requireTenant)
+const validateIds = validateUUIDs({ query: ['employeeId'], body: ['employeeId', 'templateId'] })
+const access = [validateIds, requireAuth, requireTenant]
 
 // Plantillas — solo admin_rrhh puede gestionarlas
-router.get('/templates',        certificateController.getTemplates)
-router.post('/templates',       requireRole('admin_rrhh', 'superadmin'), certificateController.createTemplate)
-router.patch('/templates/:id',  requireRole('admin_rrhh', 'superadmin'), certificateController.updateTemplate)
+router.get('/templates', access, certificateController.getTemplates)
+router.post('/templates', access, requireRole('admin_rrhh', 'superadmin'), requireJsonBody, certificateController.createTemplate)
+router.patch('/templates/:id', access, requireRole('admin_rrhh', 'superadmin'), requireJsonBody, certificateController.updateTemplate)
 
 // Certificados
-router.get('/',     certificateController.getAll)
-router.get('/:id',  certificateController.getById)
-router.post('/',    certificateController.generate)
+router.get('/', access, certificateController.getAll)
+router.get('/:id', access, certificateController.getById)
+router.post('/', access, requireJsonBody, certificateController.generate)
 
 export default router

@@ -1,3 +1,4 @@
+import { HttpError } from '../utils/httpError.js'
 // =============================================================================
 // services/holidayService.js
 // Lógica de negocio para feriados y calendario laboral
@@ -19,7 +20,7 @@ const addHoliday = async (companyId, { date, name }) => {
     // Verificar que no exista ya ese feriado
     const existing = await holidayRepository.findByDate(date, companyId)
     if (existing) {
-        throw new Error(`Ya existe un feriado registrado para la fecha ${date}.`)
+        throw new HttpError(409, `Ya existe un feriado registrado para la fecha ${date}.`)
     }
 
     return holidayRepository.create({ companyId, date, name })
@@ -33,12 +34,12 @@ const updateHoliday = async (companyId, holidayId, { date, name }) => {
     // Verificar que no exista otro feriado en la misma fecha
     const existing = await holidayRepository.findByDate(date, companyId)
     if (existing && existing.id !== holidayId) {
-        throw new Error(`Ya existe un feriado registrado para la fecha ${date}.`)
+        throw new HttpError(409, `Ya existe un feriado registrado para la fecha ${date}.`)
     }
 
     const updated = await holidayRepository.update(holidayId, companyId, { date, name })
     if (!updated) {
-        throw new Error('Feriado no encontrado o no se puede editar (es feriado nacional).')
+        throw new HttpError(404, 'Feriado no encontrado o no se puede editar (es feriado nacional).')
     }
     return updated
 }
@@ -50,7 +51,7 @@ const updateHoliday = async (companyId, holidayId, { date, name }) => {
 const removeHoliday = async (companyId, holidayId) => {
     const deleted = await holidayRepository.remove(holidayId, companyId)
     if (!deleted) {
-        throw new Error('Feriado no encontrado o no se puede eliminar (es feriado nacional).')
+        throw new HttpError(404, 'Feriado no encontrado o no se puede eliminar (es feriado nacional).')
     }
     return deleted
 }

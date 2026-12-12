@@ -1,5 +1,7 @@
 import express from 'express'
 import cors    from 'cors'
+import { errorHandler } from './middlewares/errorHandler.js'
+import { HttpError } from './utils/httpError.js'
 
 import companyRoutes      from './routes/companyRoutes.js'
 import authRoutes         from './routes/authRoutes.js'
@@ -16,7 +18,6 @@ const app = express()
 
 app.use(cors())
 app.use(express.json())
-
 // ---------------------------------------------------------------------------
 // Rutas
 // ---------------------------------------------------------------------------
@@ -41,10 +42,7 @@ app.get('/health', (req, res) => {
 // ---------------------------------------------------------------------------
 // Error handler global
 // ---------------------------------------------------------------------------
-app.use((err, req, res, _next) => {
-    console.error(`[ERROR] ${err.message}`)
-    const status = err.statusCode ?? 500
-    res.status(status).json({ ok: false, error: err.message ?? 'Error interno del servidor.' })
-})
+app.use((req, res, next) => next(new HttpError(404, 'Ruta no encontrada.')))
+app.use(errorHandler)
 
 export default app

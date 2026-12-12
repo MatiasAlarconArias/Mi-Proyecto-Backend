@@ -1,3 +1,4 @@
+import { HttpError } from '../utils/httpError.js'
 // =============================================================================
 // services/onboardingService.js
 // Lógica de negocio para onboarding digital
@@ -16,17 +17,17 @@ const getChecklists = async (companyId) => {
 }
 
 const createChecklist = async (companyId, { cargo, name }) => {
-    if (!cargo || !name) throw new Error('cargo y name son requeridos.')
+    if (!cargo || !name) throw new HttpError(400, 'cargo y name son requeridos.')
 
     const existing = await onboardingRepository.findChecklistByCargo(companyId, cargo)
-    if (existing) throw new Error(`Ya existe un checklist para el cargo: ${cargo}`)
+    if (existing) throw new HttpError(409, `Ya existe un checklist para el cargo: ${cargo}`)
 
     return onboardingRepository.createChecklist({ companyId, cargo, name })
 }
 
 const updateChecklist = async (companyId, checklistId, fields) => {
     const updated = await onboardingRepository.updateChecklist(checklistId, companyId, fields)
-    if (!updated) throw new Error(`Checklist no encontrado: ${checklistId}`)
+    if (!updated) throw new HttpError(404, 'Checklist no encontrado.')
     return updated
 }
 
@@ -36,7 +37,7 @@ const updateChecklist = async (companyId, checklistId, fields) => {
 
 const getChecklistTasks = async (companyId, checklistId) => {
     const checklist = await onboardingRepository.findChecklistById(checklistId, companyId)
-    if (!checklist) throw new Error(`Checklist no encontrado: ${checklistId}`)
+    if (!checklist) throw new HttpError(404, 'Checklist no encontrado.')
     return onboardingRepository.findTasks(checklistId, companyId)
 }
 
@@ -44,12 +45,12 @@ const addTask = async (companyId, checklistId, {
     orderIndex, title, description, requiresDocument, dependsOnTaskId,
 }) => {
     const checklist = await onboardingRepository.findChecklistById(checklistId, companyId)
-    if (!checklist) throw new Error(`Checklist no encontrado: ${checklistId}`)
+    if (!checklist) throw new HttpError(404, 'Checklist no encontrado.')
 
     if (dependsOnTaskId) {
         const dependency = await onboardingRepository.findTaskById(dependsOnTaskId, companyId)
         if (!dependency || dependency.checklist_id !== checklistId) {
-            throw new Error('La tarea dependiente no pertenece a este checklist.')
+            throw new HttpError(404, 'La tarea dependiente no pertenece a este checklist.')
         }
     }
 
@@ -60,7 +61,7 @@ const addTask = async (companyId, checklistId, {
 
 const removeTask = async (companyId, taskId) => {
     const deleted = await onboardingRepository.deleteTask(taskId, companyId)
-    if (!deleted) throw new Error(`Tarea no encontrada: ${taskId}`)
+    if (!deleted) throw new HttpError(404, 'Tarea no encontrada.')
     return deleted
 }
 
@@ -74,12 +75,12 @@ const removeTask = async (companyId, taskId) => {
  */
 const startOnboarding = async (companyId, employeeId, checklistId = null) => {
     const employee = await employeeRepository.findById(employeeId, companyId)
-    if (!employee) throw new Error(`Empleado no encontrado: ${employeeId}`)
+    if (!employee) throw new HttpError(404, 'Empleado no encontrado.')
 
     let checklist
     if (checklistId) {
         checklist = await onboardingRepository.findChecklistById(checklistId, companyId)
-        if (!checklist) throw new Error(`Checklist no encontrado: ${checklistId}`)
+        if (!checklist) throw new HttpError(404, 'Checklist no encontrado.')
     } else {
         checklist = await onboardingRepository.findChecklistByCargo(companyId, employee.cargo)
         if (!checklist) {
@@ -123,28 +124,26 @@ const getEmployeeOnboarding = async (companyId, employeeId) => {
 const completeTask = async (companyId, onboardingId, taskId, { employeeId, documentUrl }) => {
     const onboarding = await onboardingRepository.findOnboardingById(onboardingId, companyId)
     if (!onboarding || onboarding.employee_id !== employeeId) {
-        const error = new Error('Onboarding no encontrado.')
-        error.statusCode = 404
-        throw error
+        throw new HttpError(404, 'Onboarding no encontrado.')
     }
 
     // Verificar que la tarea no esté bloqueada por una dependencia
     const tasks    = await onboardingRepository.findOnboardingTasks(onboardingId, companyId)
     const taskRow  = tasks.find(t => t.task_id === taskId)
 
-    if (!taskRow) throw new Error(`Tarea no encontrada en este onboarding.`)
-    if (taskRow.status === 'completed') throw new Error('La tarea ya fue completada.')
+    if (!taskRow) throw new HttpError(404, `Tarea no encontrada en este onboarding.`)
+    if (taskRow.status === 'completed') throw new HttpError(409, 'La tarea ya fue completada.')
 
     // Verificar dependencia
     if (taskRow.depends_on_task_id) {
         const dep = tasks.find(t => t.task_id === taskRow.depends_on_task_id)
         if (dep && dep.status !== 'completed') {
-            throw new Error('Debe completar la tarea anterior antes de continuar.')
+            throw new HttpError(409, 'Debe completar la tarea anterior antes de continuar.')
         }
     }
 
     if (taskRow.requires_document && !documentUrl) {
-        throw new Error('Esta tarea requiere adjuntar un documento.')
+        throw new HttpError(400, 'Esta tarea requiere adjuntar un documento.')
     }
 
     const updated = await onboardingRepository.completeTask(onboardingId, taskId, companyId, documentUrl)

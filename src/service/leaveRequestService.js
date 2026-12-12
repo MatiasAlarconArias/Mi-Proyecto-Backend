@@ -1,3 +1,4 @@
+import { HttpError } from '../utils/httpError.js'
 // =============================================================================
 // services/leaveRequestService.js
 // Lógica de negocio para vacaciones y permisos
@@ -69,17 +70,17 @@ const createRequest = async (companyId, employeeId, {
     type = 'vacation', startDate, endDate, employeeNotes, documentUrl,
 }) => {
     if (!VALID_TYPES.includes(type)) {
-        throw new Error(`Tipo de solicitud inválido: ${type}`)
+        throw new HttpError(400, `Tipo de solicitud inválido: ${type}`)
     }
 
     if (new Date(endDate) < new Date(startDate)) {
-        throw new Error('La fecha de fin no puede ser anterior a la fecha de inicio.')
+        throw new HttpError(400, 'La fecha de fin no puede ser anterior a la fecha de inicio.')
     }
 
     // Verificar que el empleado exista y esté activo
     const employee = await employeeRepository.findById(employeeId, companyId)
     if (!employee || employee.status !== 'active') {
-        throw new Error('Empleado no encontrado o inactivo.')
+        throw new HttpError(404, 'Empleado no encontrado o inactivo.')
     }
 
     if (type === 'vacation') {
@@ -87,7 +88,7 @@ const createRequest = async (companyId, employeeId, {
         const currentVacationBalance = toNumber(employee.vacation_balance)
 
         if (requestedDays > currentVacationBalance) {
-            throw new Error(`Saldo de vacaciones insuficiente. Disponible: ${currentVacationBalance} días, solicitado: ${requestedDays} días.`)
+            throw new HttpError(400, `Saldo de vacaciones insuficiente. Disponible: ${currentVacationBalance} días, solicitado: ${requestedDays} días.`)
         }
     }
 
@@ -122,14 +123,14 @@ const getMyRequests = async (companyId, employeeId, filters = {}) => {
  */
 const getRequestById = async (companyId, requestId, requesterEmployeeId, requesterRole) => {
     const request = await leaveRequestRepository.findById(requestId, companyId)
-    if (!request) throw new Error(`Solicitud no encontrada: ${requestId}`)
+    if (!request) throw new HttpError(404, 'Solicitud no encontrada.')
 
     if (requesterRole === 'employee' && request.employee_id !== requesterEmployeeId) {
-        throw new Error('No tienes permiso para ver esta solicitud.')
+        throw new HttpError(403, 'No tienes permiso para ver esta solicitud.')
     }
 
     if (requesterRole === 'manager' && request.manager_id !== requesterEmployeeId) {
-        throw new Error('Solo el manager directo puede ver esta solicitud.')
+        throw new HttpError(403, 'Solo el manager directo puede ver esta solicitud.')
     }
 
     return enrichRequestForApproval(request)
@@ -143,25 +144,25 @@ const resolveRequest = async (companyId, requestId, resolverEmployeeId, resolver
     decision, rejectionReason,
 }) => {
     if (!['approved', 'rejected'].includes(decision)) {
-        throw new Error('decision debe ser "approved" o "rejected".')
+        throw new HttpError(400, 'decision debe ser "approved" o "rejected".')
     }
 
     const request = await leaveRequestRepository.findById(requestId, companyId)
-    if (!request) throw new Error(`Solicitud no encontrada: ${requestId}`)
+    if (!request) throw new HttpError(404, 'Solicitud no encontrada.')
 
     if (request.status !== 'pending') {
-        throw new Error(`La solicitud ya fue resuelta (estado actual: ${request.status}).`)
+        throw new HttpError(409, `La solicitud ya fue resuelta (estado actual: ${request.status}).`)
     }
 
     // Verificar autorización: debe ser el manager directo del empleado o admin_rrhh
     if (resolverRole === 'manager') {
         if (request.manager_id !== resolverEmployeeId) {
-            throw new Error('Solo el manager directo puede resolver esta solicitud.')
+            throw new HttpError(403, 'Solo el manager directo puede resolver esta solicitud.')
         }
     }
 
     if (decision === 'rejected' && !rejectionReason) {
-        throw new Error('Debe indicar un motivo de rechazo.')
+        throw new HttpError(400, 'Debe indicar un motivo de rechazo.')
     }
 
     const updated = await leaveRequestRepository.updateStatus(requestId, companyId, {
@@ -193,7 +194,11 @@ const resolveRequest = async (companyId, requestId, resolverEmployeeId, resolver
 const cancelRequest = async (companyId, requestId, employeeId) => {
     const cancelled = await leaveRequestRepository.cancel(requestId, companyId, employeeId)
     if (!cancelled) {
-        throw new Error('No se puede cancelar: solicitud no encontrada o ya fue resuelta.')
+        const request = await leaveRequestRepository.findById(requestId, companyId)
+        if (!request || request.employee_id !== employeeId) {
+            throw new HttpError(404, 'Solicitud no encontrada.')
+        }
+        throw new HttpError(409, 'La solicitud ya fue resuelta.')
     }
 
     await approvalLogRepository.log({
@@ -221,10 +226,10 @@ const getRequests = async (companyId, filters = {}) => {
  */
 const getTeamAbsences = async (companyId, managerId, fromDate, toDate) => {
     if (!fromDate || !toDate) {
-        throw new Error('fromDate y toDate son requeridos.')
+        throw new HttpError(400, 'fromDate y toDate son requeridos.')
     }
     const manager = await employeeRepository.findById(managerId, companyId)
-    if (!manager) throw new Error('Manager no encontrado en este tenant.')
+    if (!manager) throw new HttpError(404, 'Manager no encontrado en este tenant.')
     return leaveRequestRepository.findTeamAbsences(companyId, managerId, fromDate, toDate)
 }
 

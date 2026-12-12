@@ -1,3 +1,4 @@
+import { HttpError } from '../utils/httpError.js'
 import crypto from 'crypto'
 import bcrypt from 'bcrypt'
 
@@ -35,23 +36,23 @@ export const verifyPassword = async (password, stored) => {
 
 export const validatePasswordStrength = (password) => {
     if (!password || typeof password !== 'string') {
-        throw new Error('La contrasena es requerida.')
+        throw new HttpError(400, 'La contrasena es requerida.')
     }
 
     if (password.length < 8) {
-        throw new Error('La contrasena debe tener al menos 8 caracteres.')
+        throw new HttpError(400, 'La contrasena debe tener al menos 8 caracteres.')
     }
 
     if (!/[A-Z]/.test(password)) {
-        throw new Error('La contrasena debe tener al menos una mayuscula.')
+        throw new HttpError(400, 'La contrasena debe tener al menos una mayuscula.')
     }
 
     if (!/[a-z]/.test(password)) {
-        throw new Error('La contrasena debe tener al menos una minuscula.')
+        throw new HttpError(400, 'La contrasena debe tener al menos una minuscula.')
     }
 
     if (!/[0-9]/.test(password)) {
-        throw new Error('La contrasena debe tener al menos un numero.')
+        throw new HttpError(400, 'La contrasena debe tener al menos un numero.')
     }
 }
 

@@ -1,3 +1,4 @@
+import { HttpError } from '../utils/httpError.js'
 // =============================================================================
 // services/authService.js
 // Logica de negocio para autenticacion JWT y flujos de contrasena
@@ -37,11 +38,11 @@ const assertCompanyAllowsLogin = async (companyId) => {
 
     const company = await companyRepository.findById(companyId)
     if (!company) {
-        throw new Error('Empresa no encontrada.')
+        throw new HttpError(404, 'Empresa no encontrada.')
     }
 
     if (['suspended', 'cancelled'].includes(company.status)) {
-        throw new Error('Empresa suspendida o cancelada.')
+        throw new HttpError(403, 'Empresa suspendida o cancelada.')
     }
 }
 
@@ -52,11 +53,11 @@ const getGenericPasswordResetMessage = () => ({
 const getUserForPasswordFlow = async (userId) => {
     const user = await userRepository.findById(userId)
     if (!user) {
-        throw new Error('Usuario no encontrado.')
+        throw new HttpError(404, 'Usuario no encontrado.')
     }
 
     if (!user.is_active) {
-        throw new Error('Usuario desactivado. Contacte a RRHH.')
+        throw new HttpError(403, 'Usuario desactivado. Contacte a RRHH.')
     }
 
     await assertCompanyAllowsLogin(user.company_id)
@@ -73,7 +74,7 @@ const register = async ({
 }) => {
     const existe = await userRepository.findByEmail(email)
     if (existe) {
-        throw new Error(`Ya existe un usuario con el email ${email}`)
+        throw new HttpError(409, `Ya existe un usuario con el email ${email}`)
     }
 
     const passwordHash = await hashPassword(password)
@@ -94,30 +95,28 @@ const login = async ({ email, password }) => {
     const user = await userRepository.findByEmail(email)
 
     if (!user) {
-        throw new Error('Credenciales invalidas.')
+        throw new HttpError(401, 'Credenciales invalidas.')
     }
 
     if (!user.is_active) {
-        throw new Error('Usuario desactivado. Contacte a RRHH.')
+        throw new HttpError(403, 'Usuario desactivado. Contacte a RRHH.')
     }
 
     await assertCompanyAllowsLogin(user.company_id)
 
     const valid = await verifyPassword(password, user.password_hash)
     if (!valid) {
-        throw new Error('Credenciales invalidas.')
+        throw new HttpError(401, 'Credenciales invalidas.')
     }
 
     if (Boolean(user.must_change_password)) {
-        throw new Error('Debes definir tu contrasena antes de ingresar.')
+        throw new HttpError(403, 'Debes definir tu contrasena antes de ingresar.')
     }
 
     if (user.company_id) {
         const company = await companyRepository.findById(user.company_id)
         if (!company || ['suspended', 'cancelled'].includes(company.status)) {
-            const error = new Error('La empresa no tiene acceso habilitado.')
-            error.statusCode = 403
-            throw error
+            throw new HttpError(403, 'La empresa no tiene acceso habilitado.')
         }
     }
 
@@ -138,7 +137,7 @@ const login = async ({ email, password }) => {
 const getMe = async (userId) => {
     const user = await userRepository.findById(userId)
     if (!user) {
-        throw new Error('Usuario no encontrado.')
+        throw new HttpError(404, 'Usuario no encontrado.')
     }
     return user
 }
@@ -189,24 +188,24 @@ const requestPasswordChangeCode = async ({ userId }) => {
 
 const verifyPasswordCode = async ({ email, code, purpose, requester }) => {
     if (!['password_reset', 'password_change'].includes(purpose)) {
-        throw new Error('Proposito de codigo invalido.')
+        throw new HttpError(400, 'Proposito de codigo invalido.')
     }
 
     let user = null
 
     if (purpose === 'password_reset') {
-        if (!email) throw new Error('email es requerido.')
+        if (!email) throw new HttpError(400, 'email es requerido.')
         user = await userRepository.findByEmail(email)
-        if (!user) throw new Error('Codigo invalido o expirado.')
+        if (!user) throw new HttpError(400, 'Codigo invalido o expirado.')
     }
 
     if (purpose === 'password_change') {
-        if (!requester?.id) throw new Error('Token no proporcionado.')
+        if (!requester?.id) throw new HttpError(401, 'Token no proporcionado.')
         user = await getUserForPasswordFlow(requester.id)
     }
 
     if (!user.is_active) {
-        throw new Error('Codigo invalido o expirado.')
+        throw new HttpError(400, 'Codigo invalido o expirado.')
     }
 
     await assertCompanyAllowsLogin(user.company_id)
@@ -231,7 +230,7 @@ const setPassword = async ({ token, newPassword }) => {
 
         const tokenRow = await passwordTokenService.findActiveTokenByRawToken(token, client)
         if (!tokenRow) {
-            throw new Error('Token invalido o expirado.')
+            throw new HttpError(401, 'Token invalido o expirado.')
         }
 
         const user = await getUserForPasswordFlow(tokenRow.user_id)
