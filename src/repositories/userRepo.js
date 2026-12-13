@@ -8,26 +8,21 @@ import { pool } from '../config/db.js'
 /**
  * Busca un usuario por email.
  */
-const findByEmail = async (email) => {
-    const { rows } = await pool.query(
-        `SELECT * FROM users WHERE email = $1`,
+const findByEmail = async (email, client = pool) => {
+    const { rows } = await client.query(
+        `SELECT * FROM users WHERE LOWER(email) = LOWER($1)`,
         [email]
     )
     return rows[0] ?? null
 }
 
-const findByEmails = async (emails, companyId) => {
+const findByEmails = async (emails) => {
     if (!emails.length) return []
 
-    const params = [emails]
-    const companyCondition = companyId ? 'AND company_id = $2' : ''
-    if (companyId) params.push(companyId)
-
     const { rows } = await pool.query(
-        `SELECT id, company_id, LOWER(email) AS email, role, is_active
-         FROM users
-         WHERE LOWER(email) = ANY($1::text[]) ${companyCondition}`,
-        params
+        `SELECT LOWER(email) AS email FROM users
+         WHERE LOWER(email) IN (SELECT LOWER(value) FROM unnest($1::text[]) AS t(value))`,
+        [emails]
     )
     return rows
 }
@@ -35,8 +30,8 @@ const findByEmails = async (emails, companyId) => {
 /**
  * Busca un usuario por ID.
  */
-const findById = async (id) => {
-    const { rows } = await pool.query(
+const findById = async (id, client = pool) => {
+    const { rows } = await client.query(
         `SELECT id, company_id, email, role, is_active, must_change_password,
                 password_set_at, last_login_at, created_at
          FROM users WHERE id = $1`,
@@ -55,8 +50,8 @@ const create = async ({
     role,
     mustChangePassword = false,
     passwordSetAt = new Date(),
-}) => {
-    const { rows } = await pool.query(
+}, client = pool) => {
+    const { rows } = await client.query(
         `INSERT INTO users (
             company_id, email, password_hash, role,
             must_change_password, password_set_at
@@ -67,6 +62,15 @@ const create = async ({
         [companyId, email, passwordHash, role, mustChangePassword, passwordSetAt]
     )
     return rows[0]
+}
+
+const updateEmail = async (userId, companyId, email, client) => {
+    const { rowCount } = await client.query(
+        `UPDATE users SET email = LOWER($3)
+         WHERE id = $1 AND company_id = $2 AND LOWER(email) <> LOWER($3)`,
+        [userId, companyId, email]
+    )
+    return rowCount === 1
 }
 
 const updatePassword = async ({ userId, passwordHash, client = pool }) => {
@@ -141,6 +145,7 @@ export default {
     findByEmails,
     findById,
     create,
+    updateEmail,
     updatePassword,
     updateLastLogin,
     deactivate,

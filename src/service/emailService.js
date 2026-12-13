@@ -37,7 +37,7 @@ export const sendActivationLinkEmail = async ({ to, name, token }) => {
     const resend = getResendClient()
     const activationUrl = `${PORTAL_FRONTEND_URL}/cambiar-contrasenha?token=${encodeURIComponent(token)}`
 
-    await resend.emails.send({
+    const { error } = await resend.emails.send({
         from: EMAIL_FROM,
         to,
         subject: 'Activa tu cuenta - Portal RRHH',
@@ -59,6 +59,7 @@ export const sendActivationLinkEmail = async ({ to, name, token }) => {
             </div>
         `,
     })
+    if (error) throw new Error("No se pudo enviar el correo de activacion.")
 }
 
 export default {

@@ -1,3 +1,4 @@
+import { validateEmail } from '../utils/email.js'
 import { HttpError } from '../utils/httpError.js'
 // =============================================================================
 // services/authService.js
@@ -33,10 +34,10 @@ const signToken = (user) => {
     )
 }
 
-const assertCompanyAllowsLogin = async (companyId) => {
+const assertCompanyAllowsLogin = async (companyId, client) => {
     if (!companyId) return
 
-    const company = await companyRepository.findById(companyId)
+    const company = await companyRepository.findById(companyId, client)
     if (!company) {
         throw new HttpError(404, 'Empresa no encontrada.')
     }
@@ -50,8 +51,8 @@ const getGenericPasswordResetMessage = () => ({
     message: 'Si el correo existe, enviaremos un codigo de verificacion.',
 })
 
-const getUserForPasswordFlow = async (userId) => {
-    const user = await userRepository.findById(userId)
+const getUserForPasswordFlow = async (userId, client) => {
+    const user = await userRepository.findById(userId, client)
     if (!user) {
         throw new HttpError(404, 'Usuario no encontrado.')
     }
@@ -60,7 +61,7 @@ const getUserForPasswordFlow = async (userId) => {
         throw new HttpError(403, 'Usuario desactivado. Contacte a RRHH.')
     }
 
-    await assertCompanyAllowsLogin(user.company_id)
+    await assertCompanyAllowsLogin(user.company_id, client)
     return user
 }
 
@@ -71,10 +72,11 @@ const register = async ({
     role = 'employee',
     mustChangePassword = false,
     passwordSetAt = new Date(),
-}) => {
-    const existe = await userRepository.findByEmail(email)
+}, client) => {
+    email = validateEmail(email)
+    const existe = await userRepository.findByEmail(email, client)
     if (existe) {
-        throw new HttpError(409, `Ya existe un usuario con el email ${email}`)
+        throw new HttpError(409, 'Email no disponible.')
     }
 
     const passwordHash = await hashPassword(password)
@@ -85,7 +87,7 @@ const register = async ({
         role,
         mustChangePassword,
         passwordSetAt,
-    })
+    }, client)
 
     const token = signToken(user)
     return { user, token }
@@ -157,9 +159,14 @@ const forgotPassword = async ({ email }) => {
 
     const code = await passwordTokenService.createCodeToken({
         userId: user.id,
+        email: user.email,
         companyId: user.company_id,
         purpose: 'password_reset',
+    }).catch(error => {
+        if (error instanceof HttpError && error.statusCode === 409) return null
+        throw error
     })
+    if (!code) return getGenericPasswordResetMessage()
 
     await emailService.sendVerificationCodeEmail({
         to: user.email,
@@ -174,6 +181,7 @@ const requestPasswordChangeCode = async ({ userId }) => {
 
     const code = await passwordTokenService.createCodeToken({
         userId: user.id,
+        email: user.email,
         companyId: user.company_id,
         purpose: 'password_change',
     })
@@ -212,6 +220,7 @@ const verifyPasswordCode = async ({ email, code, purpose, requester }) => {
 
     const resetToken = await passwordTokenService.verifyCodeAndCreateLinkToken({
         userId: user.id,
+        email: user.email,
         companyId: user.company_id,
         purpose,
         code,
@@ -228,12 +237,14 @@ const setPassword = async ({ token, newPassword }) => {
     try {
         await client.query('BEGIN')
 
-        const tokenRow = await passwordTokenService.findActiveTokenByRawToken(token, client)
+        const candidate = await passwordTokenService.findActiveTokenByRawToken(token, client)
+        const locked = candidate && await passwordTokenService.lockAccount(client, candidate.user_id)
+        const tokenRow = locked && await passwordTokenService.findActiveTokenByRawToken(token, client)
         if (!tokenRow) {
             throw new HttpError(401, 'Token invalido o expirado.')
         }
 
-        const user = await getUserForPasswordFlow(tokenRow.user_id)
+        const user = await getUserForPasswordFlow(tokenRow.user_id, client)
         const passwordHash = await hashPassword(newPassword)
 
         await userRepository.updatePassword({
@@ -266,6 +277,7 @@ const sendActivationLink = async ({ userId }) => {
 
     const token = await passwordTokenService.createActivationLinkToken({
         userId: user.id,
+        email: user.email,
         companyId: user.company_id,
     })
 

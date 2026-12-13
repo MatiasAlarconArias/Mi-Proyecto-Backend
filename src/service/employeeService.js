@@ -1,3 +1,5 @@
+import { withTransaction } from '../config/db.js'
+import { validateEmail } from '../utils/email.js'
 import { HttpError } from '../utils/httpError.js'
 // =============================================================================
 // services/employeeService.js
@@ -73,7 +75,6 @@ const STATUS_MAP = {
     inactivo: 'inactive',
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const DATE_CL_RE = /^\d{2}-\d{2}-\d{4}$/
 
@@ -259,43 +260,15 @@ const createEmployee = async (companyId, {
     // 1. Validar RUT
     const rutNormalizado = normalizeRut(rut)
 
-    // 2. RUT único dentro de la empresa
-    const existe = await employeeRepository.findByRut(rutNormalizado, companyId)
-    if (existe) {
-        throw new HttpError(409, `Ya existe un empleado con el RUT ${rutNormalizado} en esta empresa.`)
-    }
-
-    // 3. Verificar capacidad del plan
-    const capacity = await companyRepository.hasCapacity(companyId)
-    if (!capacity || !capacity.tiene_capacidad) {
-        throw new HttpError(409, 'La empresa alcanzó el límite de empleados según su plan.')
-    }
-
-    // 4. Validar que el manager exista y pertenezca a la empresa
-    if (managerId) {
-        const manager = await employeeRepository.findById(managerId, companyId)
-        if (!manager) {
-            throw new HttpError(404, 'Manager no encontrado.')
+    email = validateEmail(email)
+    for (const value of [nombre, apellido, cargo]) {
+        if (typeof value !== 'string' || !value.trim() || [...value].length > 100) {
+            throw new HttpError(400, 'Nombre, apellido o cargo invalido.')
         }
     }
-
-    // 5. Crear usuario de acceso si se indica
-    let userId = null
-    let activationUser = null
-    if (createUser && email) {
-        const rawPassword = password || crypto.randomBytes(24).toString('hex')
-        const { user } = await authService.register({
-            companyId,
-            email,
-            password: rawPassword,
-            role: ['employee', 'manager', 'admin_rrhh'].includes(role) ? role : 'employee',
-            mustChangePassword: !password,
-            passwordSetAt: password ? new Date() : null,
-        })
-        userId = user.id
-
-        if (!password) {
-            activationUser = user
+    for (const [value, max] of [[telefono, 20], [departamento, 100]]) {
+        if (value != null && (typeof value !== 'string' || [...value].length > max)) {
+            throw new HttpError(400, 'Telefono o departamento invalido.')
         }
     }
 
@@ -304,11 +277,11 @@ const createEmployee = async (companyId, {
     const informedLastAccrualDate = vacationLastAccrualDate ?? vacation_last_accrual_date
     const isExcelImport = imported || isImported || source === 'excel' || Boolean(informedCutoffDate)
 
-    if (isExcelImport && (informedVacationBalance === undefined || informedVacationBalance === '')) {
+    if (isExcelImport && (informedVacationBalance == null || String(informedVacationBalance).trim() === '')) {
         throw new HttpError(400, 'La importacion Excel debe incluir vacation_balance.')
     }
 
-    if (isExcelImport && (informedCutoffDate === undefined || informedCutoffDate === '')) {
+    if (isExcelImport && (informedCutoffDate == null || informedCutoffDate === '')) {
         throw new HttpError(400, 'La importacion Excel debe incluir vacation_balance_cutoff_date.')
     }
 
@@ -316,36 +289,72 @@ const createEmployee = async (companyId, {
     const cutoffDate = isExcelImport ? informedCutoffDate : fechaContrato
     const lastAccrualDate = isExcelImport ? (informedLastAccrualDate ?? informedCutoffDate) : fechaContrato
 
-    // 6. Crear el empleado
-    const employee = await employeeRepository.create({
-        companyId,
-        userId,
-        rut: rutNormalizado,
-        nombre,
-        apellido,
-        email,
-        telefono,
-        fechaNacimiento,
-        cargo,
-        departamento,
-        fechaContrato,
-        managerId,
-        vacationBalance: initialVacationBalance,
-        vacationBalanceCutoffDate: cutoffDate,
-        vacationLastAccrualDate: lastAccrualDate,
+    const dates = [fechaContrato, cutoffDate, lastAccrualDate]
+    if (fechaNacimiento != null) dates.push(fechaNacimiento)
+    if (dates.some(date => typeof date !== 'string' || !validateDate(date))) {
+        throw new HttpError(400, 'Fecha invalida.')
+    }
+    if (!['number', 'string'].includes(typeof initialVacationBalance)
+        || !/^[+-]?\d+(?:\.\d{1,2})?$/.test(String(initialVacationBalance).trim())
+        || Math.abs(Number(initialVacationBalance)) >= 10000) {
+        throw new HttpError(400, 'Saldo de vacaciones invalido.')
+    }
+
+    const { employee, user, token } = await withTransaction(async client => {
+        // 2. RUT único dentro de la empresa
+        const existe = await employeeRepository.findByRut(rutNormalizado, companyId, client)
+        if (existe) {
+            throw new HttpError(409, `Ya existe un empleado con el RUT ${rutNormalizado} en esta empresa.`)
+        }
+
+        // 3. Verificar capacidad del plan
+        const capacity = await companyRepository.hasCapacity(companyId, client)
+        if (!capacity || !capacity.tiene_capacidad) {
+            throw new HttpError(409, 'La empresa alcanzó el límite de empleados según su plan.')
+        }
+
+        // 4. Validar que el manager exista y pertenezca a la empresa
+        if (managerId) {
+            const manager = await employeeRepository.findById(managerId, companyId, client)
+            if (!manager) {
+                throw new HttpError(404, 'Manager no encontrado.')
+            }
+        }
+
+        const user = createUser ? (await authService.register({
+            companyId,
+            email,
+            password: password || crypto.randomBytes(24).toString('hex'),
+            role,
+            mustChangePassword: !password,
+            passwordSetAt: password ? new Date() : null,
+        }, client)).user : null
+
+        const employee = await employeeRepository.create({
+            companyId, userId: user?.id ?? null, rut: rutNormalizado,
+            nombre, apellido, email, telefono, fechaNacimiento, cargo, departamento,
+            fechaContrato, managerId, vacationBalance: initialVacationBalance,
+            vacationBalanceCutoffDate: cutoffDate, vacationLastAccrualDate: lastAccrualDate,
+        }, client)
+
+        const token = user && !password
+            ? await passwordTokenService.createActivationLinkToken({
+                userId: user.id, email: user.email, companyId, client,
+            })
+            : null
+        return { employee, user, token }
     })
 
-    if (activationUser) {
-        const token = await passwordTokenService.createActivationLinkToken({
-            userId: activationUser.id,
-            companyId,
-        })
-
-        await emailService.sendActivationLinkEmail({
-            to: activationUser.email,
-            name: `${nombre} ${apellido}`.trim(),
-            token,
-        })
+    if (token) {
+        try {
+            await emailService.sendActivationLinkEmail({
+                to: user.email,
+                name: `${nombre} ${apellido}`.trim(),
+                token,
+            })
+        } catch {
+            return { ...employee, activationEmailError: 'Empleado creado. Reenvia el enlace de activacion.' }
+        }
     }
 
     return employee
@@ -427,7 +436,7 @@ const deactivateEmployee = async (companyId, employeeId) => {
  * CU-RRHH-02 — Reasignar manager (reorganizar organigrama).
  * Detecta referencias circulares antes de aplicar el cambio.
  */
-const reassignManager = async (companyId, employeeId, newManagerId) => {
+const validateManagerChange = async (companyId, employeeId, newManagerId) => {
     if (employeeId === newManagerId) {
         throw new HttpError(400, 'Un empleado no puede ser su propio manager.')
     }
@@ -445,7 +454,10 @@ const reassignManager = async (companyId, employeeId, newManagerId) => {
             throw new HttpError(400, 'Asignación inválida: generaría un ciclo en el organigrama.')
         }
     }
+}
 
+const reassignManager = async (companyId, employeeId, newManagerId) => {
+    await validateManagerChange(companyId, employeeId, newManagerId)
     return employeeRepository.updateManager(employeeId, companyId, newManagerId)
 }
 
@@ -477,16 +489,16 @@ const updateEmployee = async (companyId, employeeId, fields) => {
         ? (fields.managerId || null)
         : fields.manager_id
 
-    let updated = null
+    const mapped = {}
     if (fields.managerId !== undefined || fields.manager_id !== undefined) {
-        updated = await reassignManager(companyId, employeeId, requestedManagerId ?? null)
+        await validateManagerChange(companyId, employeeId, requestedManagerId ?? null)
+        mapped.manager_id = requestedManagerId ?? null
     }
 
     // Mapear camelCase → snake_case para los campos generales
-    const mapped = {}
     if (fields.nombre            !== undefined) mapped.nombre            = fields.nombre
     if (fields.apellido          !== undefined) mapped.apellido          = fields.apellido
-    if (fields.email             !== undefined) mapped.email             = fields.email
+    if (fields.email             !== undefined) mapped.email             = validateEmail(fields.email)
     if (fields.telefono          !== undefined) mapped.telefono          = fields.telefono
     if (fields.cargo             !== undefined) mapped.cargo             = fields.cargo
     if (fields.departamento      !== undefined) mapped.departamento      = fields.departamento
@@ -499,11 +511,21 @@ const updateEmployee = async (companyId, employeeId, fields) => {
     if (fields.vacationLastAccrualDate  !== undefined) mapped.vacation_last_accrual_date = fields.vacationLastAccrualDate
     if (fields.vacation_last_accrual_date !== undefined) mapped.vacation_last_accrual_date = fields.vacation_last_accrual_date
 
+    if (mapped.email !== undefined) {
+        return withTransaction(async client => {
+            const updated = await employeeRepository.update(employeeId, companyId, mapped, client)
+            if (!updated) throw new HttpError(404, 'Empleado no encontrado.')
+            if (updated.user_id && await userRepository.updateEmail(updated.user_id, companyId, updated.email, client)) {
+                await passwordTokenService.invalidatePreviousTokens({ userId: updated.user_id, client })
+            }
+            return updated
+        })
+    }
     if (Object.keys(mapped).length > 0) {
-        updated = await employeeRepository.update(employeeId, companyId, mapped)
+        return await employeeRepository.update(employeeId, companyId, mapped) ?? employee
     }
 
-    return updated ?? employee
+    return employee
 }
 
 
@@ -514,6 +536,7 @@ const importEmployeesFromCsv = async (companyId, fileBuffer) => {
     const normalizedRows = []
     const seenRuts = new Map()
     const seenEmails = new Map()
+    let emailConflict = false
 
     for (const record of records) {
         const rowErrorsBefore = errors.length
@@ -542,9 +565,13 @@ const importEmployeesFromCsv = async (companyId, fileBuffer) => {
             }
         }
 
-        const email = record.email?.toLowerCase()
-        if (record.email && !EMAIL_RE.test(email)) {
-            addImportError(errors, record.row, 'email', 'Email invalido')
+        let email
+        if (record.email) {
+            try {
+                email = validateEmail(record.email).toLowerCase()
+            } catch {
+                addImportError(errors, record.row, 'email', 'Email invalido')
+            }
         }
 
         const status = record.estado ? STATUS_MAP[record.estado] : 'active'
@@ -571,6 +598,7 @@ const importEmployeesFromCsv = async (companyId, fileBuffer) => {
 
         if (email) {
             if (seenEmails.has(email)) {
+                emailConflict = true
                 addImportError(errors, record.row, 'email', 'Email duplicado dentro del archivo')
             } else {
                 seenEmails.set(email, record.row)
@@ -594,7 +622,7 @@ const importEmployeesFromCsv = async (companyId, fileBuffer) => {
         }
     }
 
-    if (errors.length) return toImportValidationResponse(errors)
+    if (errors.length) return { ...toImportValidationResponse(errors), emailConflict }
 
     const company = await companyRepository.findById(companyId)
     if (!company) {
@@ -605,26 +633,23 @@ const importEmployeesFromCsv = async (companyId, fileBuffer) => {
     const emails = normalizedRows.map(row => row.email)
     const managerRuts = [...new Set(normalizedRows.map(row => row.managerRut).filter(Boolean))]
 
-    const [existingByRut, existingByEmail, existingUsersByEmail, existingUsersGlobalByEmail] = await Promise.all([
+    const [existingByRut, existingByEmail, existingUsersByEmail] = await Promise.all([
         employeeRepository.findByRuts(ruts, companyId),
         employeeRepository.findByEmails(emails, companyId),
-        userRepository.findByEmails(emails, companyId),
         userRepository.findByEmails(emails),
     ])
 
     const existingRutSet = new Set(existingByRut.map(employee => employee.rut))
     const existingEmployeeEmailSet = new Set(existingByEmail.map(employee => employee.email))
     const existingUserEmailSet = new Set(existingUsersByEmail.map(user => user.email))
-    const existingGlobalUserEmailSet = new Set(existingUsersGlobalByEmail.map(user => user.email))
 
     for (const row of normalizedRows) {
         if (existingRutSet.has(row.rut)) {
             addImportError(errors, row.row, 'rut', 'RUT ya existe en la empresa')
         }
         if (existingEmployeeEmailSet.has(row.email) || existingUserEmailSet.has(row.email)) {
-            addImportError(errors, row.row, 'email', 'Email ya existe en la empresa')
-        } else if (existingGlobalUserEmailSet.has(row.email)) {
-            addImportError(errors, row.row, 'email', 'Email ya existe como usuario')
+            emailConflict = true
+            addImportError(errors, row.row, 'email', 'Email no disponible.')
         }
     }
 
@@ -646,7 +671,7 @@ const importEmployeesFromCsv = async (companyId, fileBuffer) => {
         addImportError(errors, 1, 'csv', 'La importacion supera el limite de empleados del plan')
     }
 
-    if (errors.length) return toImportValidationResponse(errors)
+    if (errors.length) return { ...toImportValidationResponse(errors), emailConflict }
 
     const rowsToCreate = await Promise.all(normalizedRows.map(async row => ({
         ...row,
@@ -663,6 +688,7 @@ const importEmployeesFromCsv = async (companyId, fileBuffer) => {
         try {
             const token = await passwordTokenService.createActivationLinkToken({
                 userId: user.id,
+                email: user.email,
                 companyId: user.company_id,
             })
 

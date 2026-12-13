@@ -1,5 +1,5 @@
 import { HttpError } from '../utils/httpError.js'
-import { pool } from '../config/db.js'
+import { pool, withTransaction } from '../config/db.js'
 import {
     generateRawToken,
     generateVerificationCode,
@@ -36,20 +36,43 @@ export const invalidatePreviousTokens = async ({
         `UPDATE password_tokens
          SET used_at = NOW()
          WHERE user_id = $1
-           AND purpose = $2
+           AND purpose = COALESCE($2, purpose)
            AND used_at IS NULL
            ${excludeClause}`,
         params
     )
 }
 
-export const createCodeToken = async ({ userId, companyId, purpose }) => {
+// Todas las operaciones adquieren primero la fila de la cuenta. Tras esperar
+// por un cambio de correo, se vuelve a comprobar el destinatario o el token.
+export async function lockAccount(client, userId, email) {
+    const { rowCount } = await client.query(
+        `SELECT id FROM users WHERE id = $1
+           AND ($2::text IS NULL OR LOWER(email) = LOWER($2))
+         FOR UPDATE`,
+        [userId, email]
+    )
+    return rowCount === 1
+}
+
+const issueToken = ({ userId, email, client }, issue) => {
+    const run = async connection => {
+        if (!await lockAccount(connection, userId, email)) {
+            throw new HttpError(409, 'La cuenta ha cambiado. Vuelve a intentarlo.')
+        }
+        return issue(connection)
+    }
+    return client ? run(client) : withTransaction(run)
+}
+
+export const createCodeToken = options => issueToken(options, async client => {
+    const { userId, companyId, purpose } = options
     const code = generateVerificationCode()
     const codeHash = hashSecret(code)
 
-    await invalidatePreviousTokens({ userId, purpose })
+    await invalidatePreviousTokens({ userId, purpose, client })
 
-    await pool.query(
+    await client.query(
         `INSERT INTO password_tokens (
             user_id, company_id, purpose, code_hash, expires_at
          )
@@ -58,15 +81,10 @@ export const createCodeToken = async ({ userId, companyId, purpose }) => {
     )
 
     return code
-}
+})
 
-export const createLinkToken = async ({
-    userId,
-    companyId,
-    purpose,
-    expiresInMinutes = TEMP_TOKEN_EXPIRATION_MINUTES,
-    client = pool,
-}) => {
+export const createLinkToken = options => issueToken(options, async client => {
+    const { userId, companyId, purpose, expiresInMinutes = TEMP_TOKEN_EXPIRATION_MINUTES } = options
     const token = generateRawToken()
     const tokenHash = hashSecret(token)
 
@@ -82,22 +100,24 @@ export const createLinkToken = async ({
     )
 
     return token
-}
+})
 
-export const createActivationLinkToken = async ({ userId, companyId }) => {
+export const createActivationLinkToken = async options => {
     return createLinkToken({
-        userId,
-        companyId,
+        ...options,
         purpose: 'account_activation',
         expiresInMinutes: ACTIVATION_TOKEN_EXPIRATION_MINUTES,
     })
 }
 
-export const verifyCodeAndCreateLinkToken = async ({ userId, companyId, purpose, code }) => {
+export const verifyCodeAndCreateLinkToken = async ({ userId, companyId, purpose, code, email }) => {
     const client = await pool.connect()
 
     try {
         await client.query('BEGIN')
+        if (!await lockAccount(client, userId, email)) {
+            throw new HttpError(400, 'Codigo invalido o expirado.')
+        }
 
         const { rows } = await client.query(
             `SELECT *
@@ -135,6 +155,7 @@ export const verifyCodeAndCreateLinkToken = async ({ userId, companyId, purpose,
 
         const rawToken = await createLinkToken({
             userId,
+            email,
             companyId,
             purpose,
             expiresInMinutes: TEMP_TOKEN_EXPIRATION_MINUTES,
@@ -179,6 +200,7 @@ export default {
     CODE_EXPIRATION_MINUTES,
     TEMP_TOKEN_EXPIRATION_MINUTES,
     ACTIVATION_TOKEN_EXPIRATION_MINUTES,
+    lockAccount,
     createActivationLinkToken,
     createCodeToken,
     createLinkToken,

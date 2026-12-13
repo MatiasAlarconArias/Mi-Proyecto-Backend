@@ -17,8 +17,8 @@ const importEmployees = asyncHandler(async (req, res) => {
         })
     }
 
-    const result = await employeeService.importEmployeesFromCsv(req.params.companyId, req.file.buffer)
-    const status = result.success ? 201 : 400
+    const { emailConflict, ...result } = await employeeService.importEmployeesFromCsv(req.params.companyId, req.file.buffer)
+    const status = result.success ? 201 : emailConflict ? 409 : 400
 
     res.status(status).json(result)
 })

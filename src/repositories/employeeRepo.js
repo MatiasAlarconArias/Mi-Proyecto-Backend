@@ -62,8 +62,8 @@ const findAll = async (companyId, { status, departamento } = {}) => {
 /**
  * Busca un empleado por ID.
  */
-const findById = async (id, companyId) => {
-    const { rows } = await pool.query(
+const findById = async (id, companyId, client = pool) => {
+    const { rows } = await client.query(
         `SELECT ${EMPLOYEE_COLUMNS} FROM employees WHERE id = $1 AND company_id = $2`,
         [id, companyId]
     )
@@ -84,8 +84,8 @@ const findByUserId = async (userId, companyId) => {
 /**
  * Busca un empleado por RUT dentro de una empresa.
  */
-const findByRut = async (rut, companyId) => {
-    const { rows } = await pool.query(
+const findByRut = async (rut, companyId, client = pool) => {
+    const { rows } = await client.query(
         `SELECT ${EMPLOYEE_COLUMNS} FROM employees WHERE rut = $1 AND company_id = $2`,
         [rut, companyId]
     )
@@ -123,8 +123,8 @@ const create = async ({
     companyId, userId, rut, nombre, apellido, email, telefono,
     fechaNacimiento, cargo, departamento, fechaContrato, managerId,
     vacationBalance, vacationBalanceCutoffDate, vacationLastAccrualDate,
-}) => {
-    const { rows } = await pool.query(
+}, client = pool) => {
+    const { rows } = await client.query(
         `INSERT INTO employees (
             company_id, user_id, rut, nombre, apellido, email, telefono,
             fecha_nacimiento, cargo, departamento, fecha_contrato, manager_id,
@@ -141,7 +141,7 @@ const create = async ({
 /**
  * Actualiza datos generales de un empleado.
  */
-const update = async (id, companyId, fields) => {
+const update = async (id, companyId, fields, client = pool) => {
     const allowed = ['nombre', 'apellido', 'email', 'telefono', 'cargo',
                      'departamento', 'fecha_contrato', 'manager_id', 'status',
                      'vacation_balance', 'vacation_balance_cutoff_date',
@@ -158,7 +158,7 @@ const update = async (id, companyId, fields) => {
 
     if (setClauses.length === 0) return null
 
-    const { rows } = await pool.query(
+    const { rows } = await client.query(
         `UPDATE employees
          SET ${setClauses.join(', ')}
          WHERE id = $1 AND company_id = $2

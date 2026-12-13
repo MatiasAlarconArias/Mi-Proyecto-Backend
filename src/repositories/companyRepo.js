@@ -37,8 +37,8 @@ const findAll = async () => {
 /**
  * Busca una empresa por su ID (UUID).
  */
-const findById = async (id) => {
-    const { rows } = await pool.query(
+const findById = async (id, client = pool) => {
+    const { rows } = await client.query(
         `SELECT * FROM companies WHERE id = $1`,
         [id]
     );
@@ -143,8 +143,8 @@ const findByStatus = async (status) => {
  * Verifica si una empresa alcanzó el límite de empleados activos.
  * Retorna true si puede agregar más empleados.
  */
-const hasCapacity = async (id) => {
-    const { rows } = await pool.query(
+const hasCapacity = async (id, client = pool) => {
+    const { rows } = await client.query(
         `SELECT
             c.max_empleados,
             COUNT(e.id) AS empleados_activos,
