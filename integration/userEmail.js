@@ -73,6 +73,71 @@ test('Unicidad global en PostgreSQL local', async t => {
     await insert(b, other)
     await insert(null, 'admin@example.invalid')
 
+    // D-05: leer por una conexión independiente para comprobar el COMMIT.
+    const account = { userId: user.id, companyId: a.id, email }
+    const resetCode = { ...account, purpose: 'password_reset' }
+    const changeCode = { ...account, purpose: 'password_change' }
+    const pendingCode = async ({ purpose }) => {
+        const { rows } = await db.query(`
+            SELECT id, attempts FROM ${schema}.password_tokens
+            WHERE user_id=$1 AND purpose=$2 AND code_hash IS NOT NULL AND used_at IS NULL`,
+            [user.id, purpose])
+        assert.equal(rows.length, 1)
+        return rows[0]
+    }
+    const attempts = async options => (await pendingCode(options)).attempts
+    const rejectCode = (options, code) => assert.rejects(
+        tokens.verifyCodeAndCreateLinkToken({ ...options, code }),
+        { statusCode: 400, message: 'Codigo invalido o expirado.' })
+    const wrongCode = '000000' // El generador produce valores entre 100000 y 999999.
+
+    await t.test('D-05 cada rechazo persiste y el quinto bloquea incluso el código correcto', async () => {
+        const code = await tokens.createCodeToken(resetCode)
+        for (let i = 1; i <= 5; i++) {
+            await rejectCode(resetCode, wrongCode)
+            assert.equal(await attempts(resetCode), i)
+        }
+        await rejectCode(resetCode, wrongCode)
+        await rejectCode(resetCode, code)
+        assert.equal(await attempts(resetCode), 5)
+    })
+
+    await t.test('D-05 intentos concurrentes sin pérdidas ni incrementos por encima de cinco', async () => {
+        const code = await tokens.createCodeToken(changeCode)
+        const batch = size => Promise.all(Array.from({ length: size }, () => rejectCode(changeCode, wrongCode)))
+        await batch(3)
+        assert.equal(await attempts(changeCode), 3)
+        await batch(6)
+        assert.equal(await attempts(changeCode), 5)
+        await rejectCode(changeCode, code)
+    })
+
+    await t.test('D-05 un código nuevo permite acertar al quinto intento y solo se consume una vez', async () => {
+        const code = await tokens.createCodeToken(resetCode)
+        assert.equal(await attempts(resetCode), 0)
+        for (let i = 0; i < 4; i++) await rejectCode(resetCode, wrongCode)
+        const link = await tokens.verifyCodeAndCreateLinkToken({ ...resetCode, code })
+        assert.ok(await tokens.findActiveTokenByRawToken(link))
+        await rejectCode(resetCode, code)
+    })
+
+    await t.test('D-05 los códigos vencidos o invalidados no se aceptan ni acumulan intentos', async () => {
+        const expired = await tokens.createCodeToken(resetCode)
+        await db.query(`UPDATE ${schema}.password_tokens SET expires_at=NOW() - INTERVAL '1 minute'
+            WHERE user_id=$1 AND purpose=$2 AND used_at IS NULL`, [user.id, resetCode.purpose])
+        await rejectCode(resetCode, wrongCode)
+        await rejectCode(resetCode, expired)
+        assert.equal(await attempts(resetCode), 0)
+
+        const invalid = await tokens.createCodeToken(changeCode)
+        const { id } = await pendingCode(changeCode)
+        await tokens.invalidatePreviousTokens(changeCode)
+        await rejectCode(changeCode, invalid)
+        const { rows } = await db.query(`SELECT attempts FROM ${schema}.password_tokens
+            WHERE id=$1 AND used_at IS NOT NULL`, [id])
+        assert.deepEqual(rows, [{ attempts: 0 }])
+    })
+
     await t.test('misma empresa, otra empresa y superadmin en ambas direcciones', async () => {
         for (const company of [a, b, null]) {
             await assert.rejects(insert(company, email), { code: '23505' })

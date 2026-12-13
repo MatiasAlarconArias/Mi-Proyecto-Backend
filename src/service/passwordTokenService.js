@@ -111,10 +111,7 @@ export const createActivationLinkToken = async options => {
 }
 
 export const verifyCodeAndCreateLinkToken = async ({ userId, companyId, purpose, code, email }) => {
-    const client = await pool.connect()
-
-    try {
-        await client.query('BEGIN')
+    const rawToken = await withTransaction(async client => {
         if (!await lockAccount(client, userId, email)) {
             throw new HttpError(400, 'Codigo invalido o expirado.')
         }
@@ -126,7 +123,7 @@ export const verifyCodeAndCreateLinkToken = async ({ userId, companyId, purpose,
                AND purpose = $2
                AND code_hash IS NOT NULL
                AND used_at IS NULL
-               AND expires_at > NOW()
+               AND expires_at > clock_timestamp()
              ORDER BY created_at DESC
              LIMIT 1
              FOR UPDATE`,
@@ -145,7 +142,8 @@ export const verifyCodeAndCreateLinkToken = async ({ userId, companyId, purpose,
                  WHERE id = $1`,
                 [tokenRow.id]
             )
-            throw new HttpError(400, 'Codigo invalido o expirado.')
+            // Confirmar el intento antes de responder con el error de validación.
+            return null
         }
 
         await client.query(
@@ -153,7 +151,7 @@ export const verifyCodeAndCreateLinkToken = async ({ userId, companyId, purpose,
             [tokenRow.id]
         )
 
-        const rawToken = await createLinkToken({
+        return createLinkToken({
             userId,
             email,
             companyId,
@@ -161,15 +159,10 @@ export const verifyCodeAndCreateLinkToken = async ({ userId, companyId, purpose,
             expiresInMinutes: TEMP_TOKEN_EXPIRATION_MINUTES,
             client,
         })
+    })
 
-        await client.query('COMMIT')
-        return rawToken
-    } catch (error) {
-        await client.query('ROLLBACK')
-        throw error
-    } finally {
-        client.release()
-    }
+    if (rawToken === null) throw new HttpError(400, 'Codigo invalido o expirado.')
+    return rawToken
 }
 
 export const findActiveTokenByRawToken = async (rawToken, client = pool) => {
